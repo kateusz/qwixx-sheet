@@ -24,6 +24,11 @@ Open [http://localhost:3000](http://localhost:3000) with your browser to see the
 
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 
+## Qwinto
+
+Open `/qwinto` or select **Qwinto** in the game navigation. The game supports 2–4 players on one device and saves the current game in the browser.
+Run `pnpm exec tsx scripts/check-qwinto.ts` to check the rules and scoring.
+
 ## Learn More
 
 To learn more, take a look at the following resources:
