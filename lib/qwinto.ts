@@ -21,13 +21,16 @@ type Turn =
   | { phase: "choose"; colors: Color[] }
   | { phase: "rolled"; dice: Die[] }
   | { phase: "write"; dice: Die[]; decisions: (Placement | null)[] }
-  | { phase: "ended"; reason: "rows" | "misses" }
+  | { phase: "ended"; reason: "rows" | "misses" | "both" }
 
 export type Game = { players: Player[]; roller: number; turn: Turn }
 
 const chooseDice = (): Turn => ({ phase: "choose", colors: ROWS.map(({ color }) => color) })
 
 export function createGame(names: string[], roller = 0): Game {
+  if (!isIntegerIn(names.length, 2, 4) || !isIntegerIn(roller, 0, names.length - 1)) {
+    throw new Error("Qwinto is 2–4 players")
+  }
   return {
     players: names.map((name) => ({ name, sheet: { orange: {}, yellow: {}, purple: {} }, misses: 0 })),
     roller,
@@ -97,6 +100,10 @@ export function canEnter(sheet: Sheet, dice: Die[], { color, column }: Placement
   return dice.some((die) => die.color === color) && canPlace(sheet, color, column, rollTotal(dice))
 }
 
+export function hasLegalMove(sheet: Sheet, dice: Die[]) {
+  return ROWS.some(({ color, columns }) => columns.some((column) => canEnter(sheet, dice, { color, column })))
+}
+
 export function submitEntry(game: Game, entry: Placement | null): Game {
   const { turn, roller, players } = game
   const writer = currentWriter(game)
@@ -114,9 +121,9 @@ export function submitEntry(game: Game, entry: Placement | null): Game {
     return { ...player, sheet: { ...player.sheet, [color]: { ...player.sheet[color], [column]: value } } }
   })
 
-  const reason = next[roller].misses === 4 ? "misses"
-    : next.some(({ sheet }) => ROWS.filter((row) => rowCount(sheet, row) === row.columns.length).length >= 2) ? "rows"
-    : null
+  const misses = next[roller].misses === 4
+  const rows = next.some(({ sheet }) => completedRows(sheet) >= 2)
+  const reason = misses && rows ? "both" : misses ? "misses" : rows ? "rows" : null
   return {
     players: next,
     roller: reason ? roller : (roller + 1) % players.length,
@@ -132,13 +139,29 @@ function isColor(value: unknown): value is Color {
   return ROWS.some(({ color }) => color === value)
 }
 
+function isLegalSheet(sheet: Sheet) {
+  const built: Sheet = { orange: {}, yellow: {}, purple: {} }
+  return ROWS.every(({ color, columns }) => columns.every((column) => {
+    const value = sheet[color][column]
+    if (value === undefined) return true
+    if (!canPlace(built, color, column, value)) return false
+    built[color] = { ...built[color], [column]: value }
+    return true
+  }))
+}
+
+function completedRows(sheet: Sheet) {
+  return ROWS.filter((row) => rowCount(sheet, row) === row.columns.length).length
+}
+
 function isPlayer(value: unknown): value is Player {
   if (!isRecord(value) || typeof value.name !== "string" || !isIntegerIn(value.misses, 0, 4)) return false
   const sheet = value.sheet
-  return isRecord(sheet) && ROWS.every(({ color, columns }) => {
+  if (!isRecord(sheet) || !ROWS.every(({ color, columns }) => {
     const row = sheet[color]
     return isRecord(row) && Object.entries(row).every(([key, cell]) => columns.includes(Number(key)) && isIntegerIn(cell, 1, 18))
-  })
+  })) return false
+  return isLegalSheet(value.sheet as Sheet)
 }
 
 export function restoreGame(raw: string | null): Game | null {
@@ -147,6 +170,8 @@ export function restoreGame(raw: string | null): Game | null {
     const { players, roller, turn } = JSON.parse(raw)
     if (!Array.isArray(players) || !isIntegerIn(players.length, 2, 4) || !players.every(isPlayer)
       || !isIntegerIn(roller, 0, players.length - 1) || !isRecord(turn)) return null
+    const over = players.some((player: Player) => player.misses === 4 || completedRows(player.sheet) >= 2)
+    if (over !== (turn.phase === "ended")) return null
     switch (turn.phase) {
       case "choose": {
         const colors = turn.colors
@@ -168,7 +193,7 @@ export function restoreGame(raw: string | null): Game | null {
         return { players, roller, turn: { phase: "write", dice, decisions } }
       }
       case "ended":
-        return turn.reason === "rows" || turn.reason === "misses"
+        return turn.reason === "rows" || turn.reason === "misses" || turn.reason === "both"
           ? { players, roller, turn: { phase: "ended", reason: turn.reason } } : null
       default:
         return null

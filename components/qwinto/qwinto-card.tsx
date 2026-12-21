@@ -9,14 +9,18 @@ export const ROW_COLORS = {
 
 const PENTAGON = "polygon(50% 0, 100% 38%, 81% 100%, 19% 100%, 0 38%)"
 
-export function QwintoCard({ player, dice, selected, onSelect }: {
+export function QwintoCard({ player, dice, selected, pending, pendingValue, onSelect }: {
   player: Player
   dice: Die[]
   selected: Placement | null
+  pending?: Placement | null
+  pendingValue?: number
   onSelect: (entry: Placement | null) => void
 }) {
   const score = scoreSheet(player.sheet, player.misses)
-  const value = rollTotal(dice)
+  const value = pendingValue ?? rollTotal(dice)
+  const pendingSkip = pending === null
+  const shownMisses = player.misses + (pendingSkip ? 1 : 0)
 
   return (
     <section aria-label={`${player.name}'s scorecard`} className="overflow-x-auto rounded-2xl border border-border bg-muted px-[3px] py-1 sm:p-4">
@@ -37,9 +41,10 @@ export function QwintoCard({ player, dice, selected, onSelect }: {
               {Array.from({ length: 10 }, (_, index) => columns[0] + index).map((column) => {
                 if (!columns.includes(column)) return <div key={column} aria-hidden="true" />
                 const entry = { color, column }
-                const eligible = canEnter(player.sheet, dice, entry)
+                const eligible = pending === undefined && canEnter(player.sheet, dice, entry)
                 const picked = selected?.color === color && selected.column === column
-                const number = player.sheet[color][column]
+                const waiting = pending !== undefined && pending !== null && pending.color === color && pending.column === column
+                const number = player.sheet[color][column] ?? (waiting ? value : undefined)
                 const bonus = BONUSES.some((bonus) => bonus.color === color && bonus.column === column)
                 const label = `${color}, column ${column + 1}${bonus ? ", bonus" : ""}: ${number ?? (picked ? value : "empty")}`
                 const shape = (
@@ -47,12 +52,13 @@ export function QwintoCard({ player, dice, selected, onSelect }: {
                     className={cn(
                       "grid aspect-square w-full max-w-10 place-items-center text-xs font-black tabular-nums sm:text-lg",
                       !bonus && "rounded-full",
-                      picked ? "bg-slate-950 text-white" : "bg-white text-slate-950",
-                      number === undefined && !eligible && "opacity-65",
+                      picked || waiting ? "bg-slate-950 text-white" : "bg-white text-slate-950",
+                      waiting && "ring-2 ring-white ring-offset-2 ring-offset-black/20",
+                      number === undefined && !eligible && !waiting && "opacity-65",
                     )}
                     style={bonus ? { clipPath: PENTAGON } : undefined}
                   >
-                    {picked ? value : number}
+                    {picked || waiting ? value : number}
                   </span>
                 )
                 return eligible ? (
@@ -79,11 +85,11 @@ export function QwintoCard({ player, dice, selected, onSelect }: {
         <div className="my-3 flex flex-wrap items-center justify-center gap-1.5 text-xs font-bold sm:text-sm">
           <span>Failed attempts (−5 each)</span>
           {[0, 1, 2, 3].map((index) => (
-            <span key={index} aria-hidden="true" className="grid size-5 place-items-center rounded border border-border bg-card sm:size-6">
-              {index < player.misses ? "×" : ""}
+            <span key={index} aria-hidden="true" className={cn("grid size-5 place-items-center rounded border border-border bg-card sm:size-6", pendingSkip && index === player.misses && "border-dashed border-foreground")}>
+              {index < shownMisses ? "×" : ""}
             </span>
           ))}
-          <span className="sr-only">{player.misses} of 4 used</span>
+          <span className="sr-only">{shownMisses} of 4 used{pendingSkip ? ", including a pending miss" : ""}</span>
         </div>
 
         <div aria-label="Score breakdown" role="group" className="flex items-center justify-center gap-1 rounded-xl bg-card px-1 py-2 text-xs font-bold tabular-nums sm:gap-2 sm:text-sm">

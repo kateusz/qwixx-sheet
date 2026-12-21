@@ -27,7 +27,7 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 ## Qwinto
 
 Open `/qwinto` or select **Qwinto** in the game navigation. The game supports 2–4 players on one device and saves the current game in the browser.
-Run `pnpm exec tsx scripts/check-qwinto.ts` to check the rules and scoring.
+Run `pnpm test` to check the rules and scoring. The production build runs the same checks.
 
 ## Learn More
 

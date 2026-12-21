@@ -4,7 +4,7 @@ import { useEffect, useState } from "react"
 import { VersionNav } from "@/components/qwixx/version-nav"
 import { Button } from "@/components/ui/button"
 import {
-  ROWS, acceptRoll, createGame, currentWriter, restoreGame, rollDice, rollTotal,
+  ROWS, acceptRoll, createGame, currentWriter, hasLegalMove, restoreGame, rollDice, rollTotal,
   scoreSheet, setDiceColors, submitEntry, type Die, type Game, type Placement,
 } from "@/lib/qwinto"
 import { sfx } from "@/lib/sound"
@@ -22,19 +22,28 @@ export function QwintoGame() {
   const [view, setView] = useState<number | null>(null)
   const [selected, setSelected] = useState<Placement | null>(null)
   const [muted, setMuted] = useState(false)
+  const [theme, setTheme] = useState<"light" | "dark">("light")
+  const [handoff, setHandoff] = useState(false)
 
   useEffect(() => {
     try {
-      setGame(restoreGame(localStorage.getItem(STATE_KEY)))
+      const restored = restoreGame(localStorage.getItem(STATE_KEY))
+      setGame(restored)
+      setHandoff(!!restored && restored.turn.phase !== "ended")
       setMuted(localStorage.getItem(MUTE_KEY) === "1")
-      const theme = localStorage.getItem(THEME_KEY)
-      if (theme === "light" || theme === "dark") {
-        document.documentElement.classList.toggle("dark", theme === "dark")
-        document.documentElement.classList.toggle("light", theme === "light")
-      }
+      const savedTheme = localStorage.getItem(THEME_KEY)
+      if (savedTheme === "light" || savedTheme === "dark") setTheme(savedTheme)
+      else if (window.matchMedia?.("(prefers-color-scheme: dark)").matches) setTheme("dark")
     } catch { /* Storage is optional. */ }
     setReady(true)
   }, [])
+
+  useEffect(() => {
+    if (!ready) return
+    document.documentElement.classList.remove("light", "dark")
+    document.documentElement.classList.add(theme)
+    try { localStorage.setItem(THEME_KEY, theme) } catch { /* Storage is optional. */ }
+  }, [theme, ready])
 
   useEffect(() => {
     if (!ready) return
@@ -54,6 +63,7 @@ export function QwintoGame() {
     setGame(null)
     setSelected(null)
     setView(null)
+    setHandoff(false)
   }
 
   function roll() {
@@ -69,27 +79,33 @@ export function QwintoGame() {
 
   function commit(entry: Placement | null) {
     if (!game) return
+    if (entry === null && currentWriter(game) === game.roller
+      && !window.confirm("Record a failed attempt (−5 points)?")) return
     const next = submitEntry(game, entry)
     if (next === game) return
     if (!muted) {
-      if (next.turn.phase === "ended") sfx.win()
+      if (next.turn.phase === "ended") next.turn.reason === "misses" ? sfx.penalty() : sfx.win()
       else if (entry) sfx.mark()
       else if (currentWriter(game) === game.roller) sfx.penalty()
     }
     setGame(next)
     setSelected(null)
     setView(null)
+    setHandoff(next.turn.phase !== "ended")
   }
 
   const turn = game?.turn
   const writer = game ? currentWriter(game) : null
-  const shown = view ?? writer ?? game?.roller ?? 0
+  const actor = writer ?? game?.roller ?? 0
+  const shown = view ?? actor
   const pending = game && turn?.phase === "write"
     ? turn.decisions[(shown - game.roller + game.players.length) % game.players.length]
     : undefined
   const dice = turn?.phase === "rolled" || turn?.phase === "write" ? turn.dice : []
   const scores = game?.players.map(({ sheet, misses }) => scoreSheet(sheet, misses).total) ?? []
   const winners = game?.players.filter((_, index) => scores[index] === Math.max(...scores)) ?? []
+  const holder = game ? game.players[actor].name : ""
+  const legal = game && writer !== null && dice.length > 0 && hasLegalMove(game.players[writer].sheet, dice)
 
   return (
     <main className="min-h-[100dvh] bg-background text-foreground">
@@ -103,8 +119,28 @@ export function QwintoGame() {
         </header>
 
         {!ready ? <p role="status" className="text-sm text-muted-foreground">Loading game…</p>
-          : !game ? <Setup onStart={(names) => setGame(createGame(names, Math.floor(Math.random() * names.length)))} />
-          : (
+          : !game ? <Setup onStart={(names) => { setGame(createGame(names, Math.floor(Math.random() * names.length))); setHandoff(true) }} />
+          : handoff && turn?.phase !== "ended" ? (
+            <section
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="qwinto-handoff"
+              className="space-y-4 rounded-2xl border bg-card p-6 text-center sm:p-8"
+            >
+              <h2 id="qwinto-handoff" className="text-2xl font-black">Pass the device to {holder}</h2>
+              <p className="text-muted-foreground">Hide the screen until {holder} is ready. Dice and legal fields stay covered.</p>
+              <Button size="lg" autoFocus onClick={() => { setHandoff(false); setView(null); setSelected(null) }}>
+                I&apos;m {holder}
+              </Button>
+              <div className="flex flex-wrap justify-center gap-2">
+                <Button variant="ghost" aria-pressed={theme === "dark"} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
+                  {theme === "dark" ? "Light theme" : "Dark theme"}
+                </Button>
+                <Button variant="ghost" aria-pressed={muted} onClick={toggleMute}>{muted ? "Unmute sound" : "Mute sound"}</Button>
+                <Button variant="outline" onClick={newGame}>New game</Button>
+              </div>
+            </section>
+          ) : (
             <>
               <section aria-label="Current turn" className="space-y-3 rounded-2xl border bg-card p-3 sm:p-4">
                 <div aria-live="polite">
@@ -116,8 +152,14 @@ export function QwintoGame() {
                   <p className="text-sm text-muted-foreground">
                     {turn?.phase === "choose" && "Choose one, two or three dice."}
                     {turn?.phase === "rolled" && "Keep the sum or reroll all of these dice once."}
-                    {turn?.phase === "write" && "Choose one highlighted field on your card or skip. Entries are revealed once everyone has decided."}
-                    {turn?.phase === "ended" && (turn.reason === "rows" ? "Two rows completed." : "Four failed attempts.")}
+                    {turn?.phase === "write" && (legal
+                      ? "Choose one highlighted field on your card or skip. Entries are revealed once everyone has decided."
+                      : writer === game.roller
+                        ? "No legal field — skip as a failed attempt (−5)."
+                        : "No legal field — skip without penalty.")}
+                    {turn?.phase === "ended" && (turn.reason === "rows" ? "Two rows completed."
+                      : turn.reason === "both" ? "Two rows completed and four failed attempts."
+                      : "Four failed attempts.")}
                   </p>
                 </div>
 
@@ -177,6 +219,8 @@ export function QwintoGame() {
                 player={game.players[shown]}
                 dice={writer === shown ? dice : []}
                 selected={writer === shown ? selected : null}
+                pending={pending}
+                pendingValue={dice.length ? rollTotal(dice) : undefined}
                 onSelect={setSelected}
               />
               {pending !== undefined && (
@@ -198,7 +242,10 @@ export function QwintoGame() {
                 </div>
               )}
               <div className="flex flex-wrap justify-end gap-2">
-                <Button variant="ghost" aria-pressed={muted} onClick={toggleMute}>Mute sound</Button>
+                <Button variant="ghost" aria-pressed={theme === "dark"} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
+                  {theme === "dark" ? "Light theme" : "Dark theme"}
+                </Button>
+                <Button variant="ghost" aria-pressed={muted} onClick={toggleMute}>{muted ? "Unmute sound" : "Mute sound"}</Button>
                 <Button variant="outline" onClick={newGame}>New game</Button>
               </div>
             </>
