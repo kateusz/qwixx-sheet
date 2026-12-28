@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "test": "tsx scripts/check-qwinto.ts",
+    "build": "tsx scripts/check-qwinto.ts && next build",
     "start": "next start",
     "lint": "eslint .",
     "train:ai": "tsx scripts/train-qwixx-ai.ts"
