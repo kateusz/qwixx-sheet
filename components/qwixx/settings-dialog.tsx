@@ -3,7 +3,8 @@
 import { AnimatePresence, motion } from "framer-motion"
 import { Moon, RotateCcw, Sun, X } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { CONVERSION_TABLE, ROWS } from "@/lib/qwixx"
+import { CONVERSION_TABLE, MAX_DOUBLE_SCORING_MARKS, pointsForMarks, ROWS } from "@/lib/qwixx"
+import { DOUBLE_MARKS_TO_LOCK, type DoubleVariant } from "@/lib/qwixx-double"
 
 interface SettingsDialogProps {
   open: boolean
@@ -13,6 +14,7 @@ interface SettingsDialogProps {
   onNameChange: (name: string) => void
   onThemeToggle: () => void
   onReset: () => void
+  doubleVariant?: DoubleVariant
 }
 
 const RULES = [
@@ -20,9 +22,16 @@ const RULES = [
   "You may cross out one number equal to the sum of the two white dice in any row.",
   "The active player may then also combine one white die with one colored die to cross out that color's number.",
   "Numbers in each row must be crossed from left to right. Skipped numbers can never be used later.",
-  "The right-most number (12 for red/yellow, 2 for green/blue) can only be crossed after five other numbers in that row are crossed. Doing so locks the row and counts as an extra cross.",
-  "Taking no cross on your own turn costs a penalty of -5. The game ends after four penalties or once two rows are locked.",
 ]
+const PENALTY_RULE = "Taking no cross on your own turn costs a penalty of -5. The game ends after four penalties or once two rows are locked."
+const DOUBLE_RULES = {
+  a: "When the most recently crossed number in a row comes up again, you may add a second cross in the box below it. Once you move right, you cannot go back for a repeat.",
+  b: "Crossing a split number box adds two crosses at once. There are four split boxes in each row.",
+}
+const DOUBLE_CONVERSION_TABLE = Array.from({ length: MAX_DOUBLE_SCORING_MARKS }, (_, i) => ({
+  marks: i + 1,
+  points: pointsForMarks(i + 1),
+}))
 
 export function SettingsDialog({
   open,
@@ -32,7 +41,16 @@ export function SettingsDialog({
   onNameChange,
   onThemeToggle,
   onReset,
+  doubleVariant,
 }: SettingsDialogProps) {
+  const lockRequirement = doubleVariant ? `${DOUBLE_MARKS_TO_LOCK} crosses` : "five crosses"
+  const rules = [
+    ...RULES,
+    ...(doubleVariant ? [DOUBLE_RULES[doubleVariant]] : []),
+    `The right-most number (12 for red/yellow, 2 for green/blue) can only be crossed after ${lockRequirement} in that row. Doing so locks the row and counts as an extra cross.`,
+    PENALTY_RULE,
+  ]
+
   return (
     <AnimatePresence>
       {open && (
@@ -106,7 +124,7 @@ export function SettingsDialog({
               <div>
                 <h3 className="mb-2 text-sm font-bold uppercase tracking-wide text-muted-foreground">How to play</h3>
                 <ol className="space-y-2">
-                  {RULES.map((rule, i) => (
+                  {rules.map((rule, i) => (
                     <li key={i} className="flex gap-2 text-sm leading-relaxed text-foreground">
                       <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-muted text-[11px] font-bold text-muted-foreground">
                         {i + 1}
@@ -115,13 +133,26 @@ export function SettingsDialog({
                     </li>
                   ))}
                 </ol>
+                {doubleVariant && (
+                  <a
+                    className="mt-3 inline-block text-sm font-semibold text-foreground underline"
+                    href="https://www.nsv.de/wp-content/uploads/2024/04/Qwixx_Double_GB.pdf"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Official Qwixx Double rules (PDF)
+                  </a>
+                )}
               </div>
 
               {/* Scoring table */}
               <div>
                 <h3 className="mb-2 text-sm font-bold uppercase tracking-wide text-muted-foreground">Scoring</h3>
-                <div className="grid grid-cols-6 gap-1.5 sm:grid-cols-12">
-                  {CONVERSION_TABLE.map(({ marks, points }) => (
+                {doubleVariant === "a" && (
+                  <p className="mb-2 text-sm text-muted-foreground">Only the first {MAX_DOUBLE_SCORING_MARKS} crosses per row count toward your score.</p>
+                )}
+                <div className={cn("grid gap-1.5", doubleVariant ? "grid-cols-4 sm:grid-cols-8" : "grid-cols-6 sm:grid-cols-12")}>
+                  {(doubleVariant ? DOUBLE_CONVERSION_TABLE : CONVERSION_TABLE).map(({ marks, points }) => (
                     <div key={marks} className="rounded-lg bg-muted px-1 py-1.5 text-center">
                       <div className="text-[10px] font-semibold text-muted-foreground">{marks}X</div>
                       <div className="text-sm font-black tabular-nums text-foreground">{points}</div>

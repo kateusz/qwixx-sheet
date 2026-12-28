@@ -73,10 +73,13 @@ export const PENALTY_VALUE = 5
 export const MAX_PENALTIES = 4
 export const MIN_MARKS_TO_LOCK = 5
 export const LOCKS_TO_END = 2
+export const MAX_DOUBLE_SCORING_MARKS = 16
 
 export interface RowState {
   /** Marked cell indices (into RowConfig.numbers). */
   marks: number[]
+  /** Cells that earned a second cross in Qwixx Double. */
+  doubleMarks?: number[]
   locked: boolean
 }
 
@@ -107,11 +110,12 @@ export function createPlayer(name = "Player"): PlayerState {
 
 /** Number of crosses in a row (a lock counts as one extra cross). */
 export function rowMarkCount(row: RowState): number {
-  return row.marks.length + (row.locked ? 1 : 0)
+  return row.marks.length + (row.doubleMarks?.length ?? 0) + (row.locked ? 1 : 0)
 }
 
 export function rowScore(row: RowState): number {
-  return pointsForMarks(rowMarkCount(row))
+  const marks = rowMarkCount(row)
+  return pointsForMarks(row.doubleMarks ? Math.min(marks, MAX_DOUBLE_SCORING_MARKS) : marks)
 }
 
 export function totalScore(player: PlayerState): number {
@@ -126,28 +130,28 @@ export function totalMarks(player: PlayerState): number {
 export type CellStatus = "marked" | "available" | "skipped" | "locked-out"
 
 /** Highest marked index, or -1 if none. */
-function maxMarkedIndex(row: RowState): number {
+export function maxMarkedIndex(row: RowState): number {
   return row.marks.length ? Math.max(...row.marks) : -1
 }
 
 /**
  * Official rule: numbers must be crossed from left to right, a number can only
  * be crossed if it is to the right of every previous cross, and the final
- * (right-most) number requires at least five crosses in the row beforehand.
+ * (right-most) number requires enough crosses in the row beforehand.
  */
-export function canMarkCell(row: RowState, index: number, rowLength: number): boolean {
+export function canMarkCell(row: RowState, index: number, rowLength: number, minMarks = MIN_MARKS_TO_LOCK): boolean {
   if (row.locked) return false
   if (row.marks.includes(index)) return false
   if (index <= maxMarkedIndex(row)) return false
   const isLast = index === rowLength - 1
-  if (isLast && row.marks.length < MIN_MARKS_TO_LOCK) return false
+  if (isLast && rowMarkCount(row) < minMarks) return false
   return true
 }
 
-export function cellStatus(row: RowState, index: number, rowLength: number): CellStatus {
+export function cellStatus(row: RowState, index: number, rowLength: number, minMarks = MIN_MARKS_TO_LOCK): CellStatus {
   if (row.marks.includes(index)) return "marked"
   if (row.locked) return "locked-out"
-  if (canMarkCell(row, index, rowLength)) return "available"
+  if (canMarkCell(row, index, rowLength, minMarks)) return "available"
   return index <= maxMarkedIndex(row) ? "skipped" : "locked-out"
 }
 
