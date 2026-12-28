@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AnimatePresence, motion } from "framer-motion"
+import Link from "next/link"
 import {
   canMarkCell,
   createPlayer,
@@ -13,13 +14,14 @@ import {
   type ColorKey,
   type PlayerState,
 } from "@/lib/qwixx"
+import { applyDoubleCellToggle, type DoubleVariant } from "@/lib/qwixx-double"
 import { sfx } from "@/lib/sound"
+import { cn } from "@/lib/utils"
 import { ScoreRow } from "./score-row"
 import { BottomBar } from "./bottom-bar"
 import { SettingsDialog } from "./settings-dialog"
-import { DiceModal } from "./dice-modal"
 import { EndGameModal } from "./end-game-modal"
-import { LastRollBanner } from "./roll-display"
+import { rollDice, SheetRollPanel } from "./roll-display"
 import { VersionNav } from "./version-nav"
 import type { DiceRoll } from "./dice-roller"
 
@@ -27,17 +29,18 @@ const STATE_KEY = "qwixx-session-v2"
 const THEME_KEY = "qwixx-theme"
 const MUTE_KEY = "qwixx-muted"
 
-export function QwixxGame() {
+export function QwixxGame({ doubleVariant }: { doubleVariant?: DoubleVariant }) {
+  const stateKey = doubleVariant ? `qwixx-double-${doubleVariant}-session-v1` : STATE_KEY
   const [hydrated, setHydrated] = useState(false)
   const [player, setPlayer] = useState<PlayerState>(() => createPlayer("Player"))
   const [theme, setTheme] = useState<"light" | "dark">("light")
   const [muted, setMuted] = useState(false)
-  const [diceHistory, setDiceHistory] = useState<DiceRoll[]>([])
+  const [roll, setRoll] = useState<DiceRoll | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [diceOpen, setDiceOpen] = useState(false)
   const [dismissed, setDismissed] = useState(false)
   const [resetKey, setResetKey] = useState(0)
 
+  const wasOver = useRef(false)
   const mutedRef = useRef(muted)
   mutedRef.current = muted
 
@@ -48,12 +51,13 @@ export function QwixxGame() {
   // Hydrate from localStorage (client only).
   useEffect(() => {
     try {
-      const raw = localStorage.getItem(STATE_KEY)
+      const raw = localStorage.getItem(stateKey)
       if (raw) {
         const saved = JSON.parse(raw) as PlayerState
         if (saved?.rows) {
           setPlayer(saved)
-          setDismissed(isGameOver(saved))
+          wasOver.current = isGameOver(saved)
+          setDismissed(wasOver.current)
         }
       }
     } catch {
@@ -68,7 +72,7 @@ export function QwixxGame() {
     }
     setMuted(localStorage.getItem(MUTE_KEY) === "1")
     setHydrated(true)
-  }, [])
+  }, [stateKey])
 
   // Apply + persist theme.
   useEffect(() => {
@@ -89,11 +93,11 @@ export function QwixxGame() {
   useEffect(() => {
     if (!hydrated) return
     try {
-      localStorage.setItem(STATE_KEY, JSON.stringify(player))
+      localStorage.setItem(stateKey, JSON.stringify(player))
     } catch {
       /* ignore quota errors */
     }
-  }, [player, hydrated])
+  }, [player, hydrated, stateKey])
 
   const gameOver = useMemo(() => isGameOver(player), [player])
   const reason: "locks" | "penalties" | null = gameOver
@@ -102,20 +106,28 @@ export function QwixxGame() {
       : "locks"
     : null
 
-  const wasOver = useRef(false)
   useEffect(() => {
+    if (!hydrated) return
     if (gameOver && !wasOver.current) {
       setDismissed(false)
       play(sfx.win)
     }
     wasOver.current = gameOver
-  }, [gameOver, play])
+  }, [gameOver, hydrated, play])
 
-  function markCell(color: ColorKey, index: number) {
+  function markCell(color: ColorKey, index: number, repeat = false) {
     if (gameOver) return
-    const rowLen = ROWS.find((r) => r.key === color)!.numbers.length
     const row = player.rows[color]
 
+    if (doubleVariant) {
+      const next = applyDoubleCellToggle(player, doubleVariant, color, index, repeat)
+      if (next === player) return
+      play(!row.locked && next.rows[color].locked ? sfx.lock : sfx.mark)
+      setPlayer(next)
+      return
+    }
+
+    const rowLen = ROWS.find((r) => r.key === color)!.numbers.length
     if (row.marks.includes(index)) {
       play(sfx.mark)
       setPlayer((p) => {
@@ -159,7 +171,7 @@ export function QwixxGame() {
 
   function newGame() {
     setPlayer((p) => ({ ...createPlayer(p.name || "Player"), id: p.id }))
-    setDiceHistory([])
+    setRoll(null)
     setDismissed(false)
     setSettingsOpen(false)
     setResetKey((k) => k + 1)
@@ -180,17 +192,46 @@ export function QwixxGame() {
     <main className="min-h-[100dvh] bg-background text-foreground">
       <div className="mx-auto max-w-4xl px-3 py-5 sm:px-5 sm:py-8">
         {/* Header */}
-        <header className="mb-5 flex items-end justify-between gap-3">
+        <header className="mb-5 flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-black tracking-tight text-balance sm:text-4xl">Qwixx</h1>
+            <h1 className="text-2xl font-black tracking-tight text-balance sm:text-4xl">{doubleVariant ? "Qwixx Double" : "Qwixx"}</h1>
             <p className="text-xs text-muted-foreground sm:text-sm">
               {gameOver ? "Game finished" : `${player.name} · ${locks}/2 rows locked · ${player.penalties}/4 penalties`}
             </p>
           </div>
-          <VersionNav active="classic" />
+          <VersionNav active={doubleVariant ? "double" : "classic"} />
         </header>
 
-        {diceHistory[0] && <LastRollBanner roll={diceHistory[0]} />}
+        {doubleVariant && (
+          <nav aria-label="Double score sheet" className="mb-4 flex flex-wrap gap-2">
+            {([
+              { id: "a", href: "/double", label: "A · Repeats" },
+              { id: "b", href: "/double/b", label: "B · Multipliers" },
+              { id: "ai", href: doubleVariant === "b" ? "/double/b/ai" : "/double/ai", label: "vs AI" },
+            ] as const).map(({ id, href, label }) => (
+              <Link
+                key={id}
+                href={href}
+                aria-current={id !== "ai" && doubleVariant === id ? "page" : undefined}
+                className={cn(
+                  "rounded-lg border border-border px-3 py-2 text-sm font-bold",
+                  id !== "ai" && doubleVariant === id ? "bg-primary text-primary-foreground" : "bg-card text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {label}
+              </Link>
+            ))}
+          </nav>
+        )}
+
+        <SheetRollPanel
+          roll={roll}
+          disabled={gameOver}
+          onRoll={() => {
+            play(sfx.roll)
+            setRoll(rollDice())
+          }}
+        />
 
         {/* Board (horizontally scrollable on small screens to keep touch targets usable) */}
         <div className="-mx-3 overflow-x-auto px-3 sm:mx-0 sm:px-0">
@@ -210,6 +251,8 @@ export function QwixxGame() {
                   row={player.rows[config.key]}
                   disabled={gameOver}
                   onMark={(index) => markCell(config.key, index)}
+                  doubleVariant={doubleVariant}
+                  onRepeat={doubleVariant === "a" ? (index) => markCell(config.key, index, true) : undefined}
                 />
               ))}
             </motion.div>
@@ -223,11 +266,12 @@ export function QwixxGame() {
           onOpenSettings={() => setSettingsOpen(true)}
           onReset={newGame}
           onToggleMute={() => setMuted((m) => !m)}
-          onOpenDice={() => setDiceOpen(true)}
           onSetPenalties={setPenalties}
         />
 
         <footer className="mt-6 text-center text-xs text-muted-foreground text-pretty">
+          {doubleVariant === "a" && "Use the small box below the latest cross to mark that number again. "}
+          {doubleVariant === "b" && "Split boxes add two crosses at once. "}
           Tap the gear for the full rules. Your card is saved automatically to this device.
         </footer>
       </div>
@@ -240,15 +284,7 @@ export function QwixxGame() {
         onNameChange={setName}
         onThemeToggle={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
         onReset={newGame}
-      />
-
-      <DiceModal
-        open={diceOpen}
-        muted={muted}
-        history={diceHistory}
-        onClose={() => setDiceOpen(false)}
-        onRoll={(roll) => setDiceHistory((prev) => [roll, ...prev].slice(0, 6))}
-        onRollStart={() => play(sfx.roll)}
+        doubleVariant={doubleVariant}
       />
 
       <EndGameModal

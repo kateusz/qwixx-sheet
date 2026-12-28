@@ -1,4 +1,5 @@
-import { canMarkCell, type ColorKey, type PlayerState } from "../qwixx"
+import { canMarkCell, rowMarkCount, type PlayerState } from "../qwixx"
+import { applyDoubleCellToggle, DOUBLE_MARKS_TO_LOCK } from "../qwixx-double"
 import {
   afterColorAi,
   afterWhiteAi,
@@ -26,15 +27,19 @@ export function makeRng(seed: number): () => number {
   }
 }
 
-function applyLocal(p: PlayerState, color: ColorKey, index: number): PlayerState | null {
+function applyLocal(p: PlayerState, move: ClassicMove, variant?: "a" | "b"): PlayerState | null {
+  if (variant) {
+    const next = applyDoubleCellToggle(p, variant, move.color, move.index, !!move.repeat)
+    return next === p ? null : next
+  }
   const len = 11
-  const row = p.rows[color]
-  if (!canMarkCell(row, index, len)) return null
+  const row = p.rows[move.color]
+  if (!canMarkCell(row, move.index, len)) return null
   return {
     ...p,
     rows: {
       ...p.rows,
-      [color]: { marks: [...row.marks, index], locked: index === len - 1 },
+      [move.color]: { marks: [...row.marks, move.index], locked: move.index === len - 1 },
     },
   }
 }
@@ -72,7 +77,8 @@ function markReasons(
   if ((move.color === "red" || move.color === "yellow") && move.number >= 6 && move.number <= 8 && gap <= 1) {
     out.push("elastyczny środek 6–8")
   }
-  if (move.index === 10 && row.marks.length >= 5) out.push("bierze kłódkę (+1 i zdejmuje kość)")
+  if (move.repeat) out.push("drugi krzyżyk na ostatniej liczbie")
+  if (move.index === 10 && rowMarkCount(row) >= (row.doubleMarks ? DOUBLE_MARKS_TO_LOCK : 5)) out.push("bierze kłódkę (+1 i zdejmuje kość)")
   if (gap >= 2) out.push(`skok o ${gap} pól`)
   if (shape > 0.5) out.push("kształt rzędu wygląda dobrze")
   if (shape < -0.5) out.push("ryzyko pobocznego / słabego rzędu")
@@ -102,7 +108,7 @@ function scoreOptions(
   }
 
   const scored: ScoredMove[] = moves.map((m) => {
-    const next = applyLocal(me, m.color, m.index)
+    const next = applyLocal(me, m, state.doubleVariant)
     if (!next) return { move: m, score: -Infinity, reasons: ["niedozwolone"] }
     const shape = shapeMark(me, m.color, m.index, m.number, weights)
     const delta = evaluatePlayers(next, opp, weights) - base
@@ -177,22 +183,22 @@ function stepBoth(state: ClassicGameState, w: HeuristicWeights, rng: () => numbe
   if (state.phase === "roll") return rollDice(state, [die(rng), die(rng), die(rng), die(rng), die(rng), die(rng)])
   if (state.phase === "whiteHuman") {
     const m = fastPick(state, "human", "white", w)
-    const s = m ? (applyMark(state, "human", m.color, m.index) ?? state) : state
+    const s = m ? (applyMark(state, "human", m.color, m.index, m.repeat) ?? state) : state
     return skipWhiteHuman(s)
   }
   if (state.phase === "whiteAi") {
     const m = fastPick(state, "ai", "white", w)
-    const s = m ? (applyMark(state, "ai", m.color, m.index) ?? state) : state
+    const s = m ? (applyMark(state, "ai", m.color, m.index, m.repeat) ?? state) : state
     return afterWhiteAi(s)
   }
   if (state.phase === "colorHuman") {
     const m = state.active === "human" ? fastPick(state, "human", "color", w) : null
-    const s = m ? (applyMark(state, "human", m.color, m.index) ?? state) : state
+    const s = m ? (applyMark(state, "human", m.color, m.index, m.repeat) ?? state) : state
     return endColorHuman(s)
   }
   if (state.phase === "colorAi") {
     const m = state.active === "ai" ? fastPick(state, "ai", "color", w) : null
-    const s = m ? (applyMark(state, "ai", m.color, m.index) ?? state) : state
+    const s = m ? (applyMark(state, "ai", m.color, m.index, m.repeat) ?? state) : state
     return afterColorAi(s)
   }
   return state
@@ -227,7 +233,7 @@ export function fastLookaheadPick(
     for (let i = 0; i < samples; i++) {
       const rng = makeRng(baseSeed + i * 997)
       let s = state
-      if (option) s = applyMark(s, player, option.color, option.index) ?? s
+      if (option) s = applyMark(s, player, option.color, option.index, option.repeat) ?? s
       s = kind === "white" ? (player === "human" ? skipWhiteHuman(s) : afterWhiteAi(s)) : player === "human" ? endColorHuman(s) : afterColorAi(s)
 
       for (let step = 0; step < 8 && s.phase !== "ended" && s.phase !== "roll"; step++) s = stepBoth(s, weights, rng)

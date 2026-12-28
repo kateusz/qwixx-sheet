@@ -8,6 +8,12 @@ import {
   type ColorKey,
   type PlayerState,
 } from "./qwixx"
+import {
+  applyDoubleCellToggle,
+  canRepeatDoubleCell,
+  DOUBLE_MARKS_TO_LOCK,
+  type DoubleVariant,
+} from "./qwixx-double"
 
 export type ClassicPlayerId = "human" | "ai"
 export type ClassicPhase = "roll" | "whiteHuman" | "whiteAi" | "colorHuman" | "colorAi" | "ended"
@@ -22,6 +28,8 @@ export interface ClassicMove {
   color: ColorKey
   index: number
   number: number
+  /** Variant A: second cross on the latest marked number. */
+  repeat?: boolean
 }
 
 export interface ClassicGameState {
@@ -37,6 +45,7 @@ export interface ClassicGameState {
   humanWhiteUsed: boolean
   aiWhiteUsed: boolean
   endReason?: "human" | "ai" | "both"
+  doubleVariant?: DoubleVariant
 }
 
 export function rowNumbers(color: ColorKey): number[] {
@@ -52,10 +61,20 @@ export function playerRef(state: ClassicGameState, id: ClassicPlayerId): PlayerS
   return id === "human" ? state.human : state.ai
 }
 
-export function createClassicVsAi(humanName = "You", aiName = "AI"): ClassicGameState {
+function sheetPlayer(name: string, double: boolean): PlayerState {
+  const player = createPlayer(name)
+  if (!double) return player
+  for (const key of Object.keys(player.rows) as ColorKey[]) {
+    player.rows[key] = { marks: [], doubleMarks: [], locked: false }
+  }
+  return player
+}
+
+export function createClassicVsAi(humanName = "You", aiName = "AI", doubleVariant?: DoubleVariant): ClassicGameState {
   return {
-    human: createPlayer(humanName),
-    ai: createPlayer(aiName),
+    human: sheetPlayer(humanName, !!doubleVariant),
+    ai: sheetPlayer(aiName, !!doubleVariant),
+    doubleVariant,
     active: "human",
     phase: "roll",
     roll: null,
@@ -73,7 +92,11 @@ function rowLength(color: ColorKey): number {
 function clonePlayer(p: PlayerState): PlayerState {
   const rows = {} as PlayerState["rows"]
   for (const key of Object.keys(p.rows) as ColorKey[]) {
-    rows[key] = { marks: [...p.rows[key].marks], locked: p.rows[key].locked }
+    rows[key] = {
+      marks: [...p.rows[key].marks],
+      locked: p.rows[key].locked,
+      ...(p.rows[key].doubleMarks ? { doubleMarks: [...p.rows[key].doubleMarks!] } : {}),
+    }
   }
   return { ...p, rows }
 }
@@ -115,8 +138,23 @@ export function getWhiteSumMoves(state: ClassicGameState, player: ClassicPlayerI
     const idx = indexForNumber(config.key, sum)
     if (idx === null) continue
     const len = rowLength(config.key)
-    if (canMarkCell(p.rows[config.key], idx, len)) {
+    if (canMarkCell(p.rows[config.key], idx, len, state.doubleVariant ? DOUBLE_MARKS_TO_LOCK : undefined)) {
       out.push({ color: config.key, index: idx, number: sum })
+    }
+  }
+  if (state.doubleVariant === "a") out.push(...repeatMoves(p, sum, state))
+  return out
+}
+
+function repeatMoves(player: PlayerState, sum: number, state: ClassicGameState): ClassicMove[] {
+  const out: ClassicMove[] = []
+  for (const config of ROWS) {
+    if (isColorRemoved(state, config.key)) continue
+    const idx = indexForNumber(config.key, sum)
+    if (idx === null) continue
+    const row = player.rows[config.key]
+    if (canRepeatDoubleCell(row, idx, rowLength(config.key)) && !row.doubleMarks?.includes(idx)) {
+      out.push({ color: config.key, index: idx, number: sum, repeat: true })
     }
   }
   return out
@@ -141,21 +179,44 @@ export function getColorMoves(state: ClassicGameState, player: ClassicPlayerId):
       const idx = indexForNumber(color, sum)
       if (idx === null) continue
       const len = rowLength(color)
-      if (canMarkCell(p.rows[color], idx, len)) {
-        const exists = out.some((m) => m.color === color && m.index === idx)
+      if (canMarkCell(p.rows[color], idx, len, state.doubleVariant ? DOUBLE_MARKS_TO_LOCK : undefined)) {
+        const exists = out.some((m) => m.color === color && m.index === idx && !m.repeat)
         if (!exists) out.push({ color, index: idx, number: sum })
+      }
+    }
+  }
+  if (state.doubleVariant === "a") {
+    for (const [color, dieVal] of colorDice) {
+      if (isColorRemoved(state, color)) continue
+      for (const w of [w1, w2]) {
+        const sum = w + dieVal
+        for (const move of repeatMoves(p, sum, state)) {
+          if (move.color === color && !out.some((m) => m.repeat && m.color === color && m.index === move.index)) {
+            out.push(move)
+          }
+        }
       }
     }
   }
   return out
 }
 
-export function isValidMove(state: ClassicGameState, player: ClassicPlayerId, color: ColorKey, index: number): boolean {
+function sameMove(move: ClassicMove, color: ColorKey, index: number, repeat = false): boolean {
+  return move.color === color && move.index === index && !!move.repeat === repeat
+}
+
+export function isValidMove(
+  state: ClassicGameState,
+  player: ClassicPlayerId,
+  color: ColorKey,
+  index: number,
+  repeat = false,
+): boolean {
   if (state.phase === "whiteHuman" && player === "human") {
-    return getWhiteSumMoves(state, "human").some((m) => m.color === color && m.index === index)
+    return getWhiteSumMoves(state, "human").some((m) => sameMove(m, color, index, repeat))
   }
   if (state.phase === "colorHuman" && player === "human" && state.active === "human") {
-    return getColorMoves(state, "human").some((m) => m.color === color && m.index === index)
+    return getColorMoves(state, "human").some((m) => sameMove(m, color, index, repeat))
   }
   return false
 }
@@ -166,10 +227,11 @@ export function unmarkCell(
   player: ClassicPlayerId,
   color: ColorKey,
   index: number,
+  repeat = false,
 ): ClassicGameState | null {
   const p = playerRef(state, player)
   const row = p.rows[color]
-  if (!row.marks.includes(index)) return null
+  if (repeat ? !row.doubleMarks?.includes(index) : !row.marks.includes(index)) return null
 
   const isWhitePhase =
     (state.phase === "whiteHuman" && player === "human") || (state.phase === "whiteAi" && player === "ai")
@@ -178,13 +240,15 @@ export function unmarkCell(
     (state.phase === "colorAi" && player === "ai" && state.active === "ai")
   if (!isWhitePhase && !isColorPhase) return null
 
+  const toggled = state.doubleVariant ? applyDoubleCellToggle(p, state.doubleVariant, color, index, repeat) : null
   const len = rowLength(color)
   const lockIdx = len - 1
   const newMarks = row.marks.filter((i) => i !== index)
-  const nextPlayer = clonePlayer(p)
-  nextPlayer.rows[color] = { marks: newMarks, locked: row.locked && newMarks.includes(lockIdx) }
+  const cleared = toggled ?? clonePlayer(p)
+  if (!toggled) cleared.rows[color] = { marks: newMarks, locked: row.locked && newMarks.includes(lockIdx) }
+  if (toggled === p) return null
 
-  let next = setPlayer(state, player, nextPlayer)
+  let next = setPlayer(state, player, cleared)
   if (isWhitePhase && player === "human") next = { ...next, humanWhiteUsed: false }
   if (isWhitePhase && player === "ai") next = { ...next, aiWhiteUsed: false }
   if (isColorPhase) next = { ...next, colorMoveUsed: false }
@@ -197,11 +261,14 @@ export function applyMark(
   player: ClassicPlayerId,
   color: ColorKey,
   index: number,
+  repeat = false,
 ): ClassicGameState | null {
   const len = rowLength(color)
   const p = playerRef(state, player)
   const row = p.rows[color]
-  if (!canMarkCell(row, index, len)) return null
+  if (repeat) {
+    if (state.doubleVariant !== "a" || !canRepeatDoubleCell(row, index, len) || row.doubleMarks?.includes(index)) return null
+  } else if (!canMarkCell(row, index, len, state.doubleVariant ? DOUBLE_MARKS_TO_LOCK : undefined)) return null
 
   const isWhitePhase =
     (state.phase === "whiteHuman" && player === "human") || (state.phase === "whiteAi" && player === "ai")
@@ -210,19 +277,23 @@ export function applyMark(
     (state.phase === "colorAi" && player === "ai" && state.active === "ai")
 
   if (isWhitePhase) {
-    if (!getWhiteSumMoves(state, player).some((m) => m.color === color && m.index === index)) return null
+    if (!getWhiteSumMoves(state, player).some((m) => sameMove(m, color, index, repeat))) return null
   } else if (isColorPhase) {
-    if (!getColorMoves(state, player).some((m) => m.color === color && m.index === index)) return null
+    if (!getColorMoves(state, player).some((m) => sameMove(m, color, index, repeat))) return null
   } else {
     return null
   }
 
-  const locks = willLockRow(row, index, len)
-  const nextPlayer = clonePlayer(p)
-  nextPlayer.rows[color] = {
-    marks: [...row.marks, index],
-    locked: locks || row.locked,
-  }
+  const nextPlayer = state.doubleVariant
+    ? applyDoubleCellToggle(p, state.doubleVariant, color, index, repeat)
+    : clonePlayer(p)
+  if (!state.doubleVariant) {
+    const locks = willLockRow(row, index, len)
+    nextPlayer.rows[color] = {
+      marks: [...row.marks, index],
+      locked: locks || row.locked,
+    }
+  } else if (nextPlayer === p) return null
 
   let next = setPlayer(state, player, nextPlayer)
   if (player === state.active) next = { ...next, turnPlaced: true }

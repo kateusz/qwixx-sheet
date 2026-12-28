@@ -2,7 +2,8 @@
 
 import { AnimatePresence, motion } from "framer-motion"
 import { Moon, RotateCcw, Sun, X } from "lucide-react"
-import { CONVERSION_TABLE, ROWS } from "@/lib/qwixx"
+import { CONVERSION_TABLE, MAX_DOUBLE_SCORING_MARKS, pointsForMarks, ROWS } from "@/lib/qwixx"
+import { DOUBLE_MARKS_TO_LOCK, type DoubleVariant } from "@/lib/qwixx-double"
 import type { AiDifficulty } from "@/lib/qwixx-ai"
 
 interface ClassicAiSettingsDialogProps {
@@ -15,13 +16,14 @@ interface ClassicAiSettingsDialogProps {
   onDifficultyChange: (d: AiDifficulty) => void
   onThemeToggle: () => void
   onReset: () => void
+  doubleVariant?: DoubleVariant
 }
 
 const RULES = [
   "On your turn, roll all six dice. Everyone may optionally use the white sum on their own sheet.",
   "The active player may also combine one white die with one color die in that color's row.",
   "If the active player marks nothing on their turn, they take a −5 penalty.",
-  "Numbers must be crossed left to right. Lock a row by crossing the last number after five other crosses.",
+  "Numbers must be crossed left to right.",
   "The game ends when any player locks two rows or reaches four penalties.",
   "Highest total score wins.",
 ]
@@ -36,7 +38,21 @@ export function ClassicAiSettingsDialog({
   onDifficultyChange,
   onThemeToggle,
   onReset,
+  doubleVariant,
 }: ClassicAiSettingsDialogProps) {
+  const rules = [
+    ...RULES,
+    doubleVariant
+      ? `Lock a row by crossing the last number after ${DOUBLE_MARKS_TO_LOCK} crosses.`
+      : "Lock a row by crossing the last number after five other crosses.",
+    ...(doubleVariant === "a"
+      ? ["When the most recently crossed number in a row comes up again, you may add a second cross in the box below it."]
+      : []),
+    ...(doubleVariant === "b" ? ["Crossing a split number box adds two crosses at once."] : []),
+  ]
+  const scoring = doubleVariant
+    ? Array.from({ length: MAX_DOUBLE_SCORING_MARKS }, (_, i) => ({ marks: i + 1, points: pointsForMarks(i + 1) }))
+    : CONVERSION_TABLE
   return (
     <AnimatePresence>
       {open && (
@@ -104,7 +120,7 @@ export function ClassicAiSettingsDialog({
             <div className="mb-4">
               <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-muted-foreground">Rules</h3>
               <ul className="space-y-2">
-                {RULES.map((rule, i) => (
+                {rules.map((rule, i) => (
                   <li key={i} className="flex gap-2 text-sm leading-relaxed text-foreground">
                     <span className="font-bold text-muted-foreground">{i + 1}.</span>
                     {rule}
@@ -115,8 +131,8 @@ export function ClassicAiSettingsDialog({
 
             <div>
               <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-muted-foreground">Scoring</h3>
-              <div className="grid grid-cols-6 gap-1">
-                {CONVERSION_TABLE.slice(0, 6).map(({ marks, points }) => (
+              <div className={doubleVariant ? "grid grid-cols-4 gap-1 sm:grid-cols-8" : "grid grid-cols-6 gap-1"}>
+                {(doubleVariant ? scoring : scoring.slice(0, 6)).map(({ marks, points }) => (
                   <div key={marks} className="rounded-lg bg-muted px-1 py-1.5 text-center">
                     <div className="text-[10px] text-muted-foreground">{marks}×</div>
                     <div className="text-xs font-bold">{points}</div>
