@@ -5,7 +5,9 @@ import { Lock } from "lucide-react"
 import { cn } from "@/lib/utils"
 import {
   countPlayerTokensInRow,
+  getDuelTurnPlacements,
   rowTokenScore,
+  type DuelPlacement,
   type DuelPlayerId,
   type DuelRowState,
   type DuelState,
@@ -50,6 +52,7 @@ interface DuelBoardProps {
 }
 
 export function DuelBoard({ state, onPlace, disabled }: DuelBoardProps) {
+  const placements = disabled ? [] : getDuelTurnPlacements(state)
   return (
     <div className="space-y-2 sm:space-y-2.5">
       {ROWS.map((config) => (
@@ -57,7 +60,7 @@ export function DuelBoard({ state, onPlace, disabled }: DuelBoardProps) {
           key={config.key}
           config={config}
           row={state.rows[config.key]}
-          disabled={disabled || state.rows[config.key].locked}
+          placements={placements}
           onPlace={(index) => onPlace(config.key, index)}
         />
       ))}
@@ -70,16 +73,14 @@ export function DuelBoard({ state, onPlace, disabled }: DuelBoardProps) {
 function DuelScoreRow({
   config,
   row,
-  disabled,
+  placements,
   onPlace,
 }: {
   config: RowConfig
   row: DuelRowState
-  disabled: boolean
+  placements: DuelPlacement[]
   onPlace: (index: number) => void
 }) {
-  const canTap = !disabled
-
   return (
     <div className={cn("flex items-center gap-1.5 rounded-2xl px-2 py-2 sm:gap-2 sm:px-3", config.band)}>
       <span
@@ -97,13 +98,14 @@ function DuelScoreRow({
       <div className="flex flex-1 items-center gap-1 sm:gap-1.5">
         {config.numbers.map((num, index) => {
           const token = row.tokens[index]
+          const canTap = placements.some((move) => move.color === config.key && move.index === index)
 
           return (
             <motion.button
               key={index}
               type="button"
               disabled={!canTap}
-              onClick={() => canTap && onPlace(index)}
+              onClick={() => onPlace(index)}
               aria-label={`${config.label} ${num}${token ? `, ${PLAYER_STYLES[token.owner].label} token` : ""}`}
               whileHover={canTap ? { scale: 1.06 } : undefined}
               whileTap={canTap ? { scale: 0.95 } : undefined}
@@ -111,7 +113,7 @@ function DuelScoreRow({
                 "relative flex aspect-square min-w-0 flex-1 items-center justify-center rounded-lg text-[13px] font-extrabold tabular-nums shadow-sm sm:rounded-xl sm:text-base",
                 config.cell,
                 config.ink,
-                canTap ? "cursor-pointer" : "cursor-default",
+                canTap ? "cursor-pointer ring-2 ring-inset ring-current" : "cursor-default",
                 row.locked && "opacity-80",
               )}
             >

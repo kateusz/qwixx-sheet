@@ -1,29 +1,31 @@
 "use client"
 
+import Link from "next/link"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { RotateCcw, Settings, Volume2, VolumeX } from "lucide-react"
 import {
   applyPlacement,
+  chooseDuelAiPlacement,
   createDuelState,
-  finishTurn,
-  placementKindAt,
+  skipDuelAction,
   type DuelState,
 } from "@/lib/qwixx-duel"
 import type { ColorKey } from "@/lib/qwixx"
 import { sfx } from "@/lib/sound"
+import { rollDice } from "../roll-display"
 import { VersionNav } from "../version-nav"
 import { DuelBoard, PlayerStatusBar } from "./duel-board"
 import { DuelEndModal } from "./duel-end-modal"
 import { DuelSettingsDialog } from "./duel-settings-dialog"
-import { DuelTurnPanel, numberAt } from "./duel-turn-panel"
+import { DuelTurnPanel } from "./duel-turn-panel"
 
-const STATE_KEY = "qwixx-duel-session-v1"
 const THEME_KEY = "qwixx-theme"
 const MUTE_KEY = "qwixx-muted"
 
-export function QwixxDuelGame() {
+export function QwixxDuelGame({ versusAi = false }: { versusAi?: boolean }) {
+  const stateKey = versusAi ? "qwixx-duel-ai-session-v1" : "qwixx-duel-session-v1"
   const [hydrated, setHydrated] = useState(false)
-  const [state, setState] = useState<DuelState>(() => createDuelState())
+  const [state, setState] = useState<DuelState>(() => versusAi ? createDuelState("You", "AI") : createDuelState())
   const [theme, setTheme] = useState<"light" | "dark">("light")
   const [muted, setMuted] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -37,7 +39,7 @@ export function QwixxDuelGame() {
 
   useEffect(() => {
     try {
-      const raw = localStorage.getItem(STATE_KEY)
+      const raw = localStorage.getItem(stateKey)
       if (raw) {
         const saved = JSON.parse(raw) as DuelState
         if (saved?.rows) {
@@ -52,7 +54,7 @@ export function QwixxDuelGame() {
     else if (window.matchMedia?.("(prefers-color-scheme: dark)").matches) setTheme("dark")
     setMuted(localStorage.getItem(MUTE_KEY) === "1")
     setHydrated(true)
-  }, [])
+  }, [stateKey])
 
   useEffect(() => {
     if (!hydrated) return
@@ -69,11 +71,11 @@ export function QwixxDuelGame() {
   useEffect(() => {
     if (!hydrated) return
     try {
-      localStorage.setItem(STATE_KEY, JSON.stringify(state))
+      localStorage.setItem(stateKey, JSON.stringify(state))
     } catch {
       /* ignore */
     }
-  }, [state, hydrated])
+  }, [state, stateKey, hydrated])
 
   const wasOver = useRef(false)
   useEffect(() => {
@@ -84,47 +86,49 @@ export function QwixxDuelGame() {
     wasOver.current = state.phase === "ended"
   }, [state.phase, play])
 
-  function handleRoll(roll: DuelState["roll"]) {
+  const gameOver = state.phase === "ended"
+  const aiTurn = versusAi && state.active === "p2" && !gameOver
+  useEffect(() => {
+    if (!hydrated || !aiTurn || settingsOpen) return
+    const timer = window.setTimeout(() => {
+      let next: DuelState
+      if (state.phase === "roll") {
+        next = { ...state, roll: rollDice(), phase: "action1" }
+        play(sfx.roll)
+      } else {
+        const move = chooseDuelAiPlacement(state)
+        next = move ? applyPlacement(state, "p2", move.color, move.index)! : skipDuelAction(state)
+        if (move) play(sfx.mark)
+        else if (next.totalMisthrows > state.totalMisthrows) play(sfx.penalty)
+      }
+      setState((current) => current === state ? next : current)
+    }, state.phase === "roll" ? 450 : 650)
+    return () => window.clearTimeout(timer)
+  }, [aiTurn, hydrated, play, settingsOpen, state])
+
+  function handleRoll() {
+    if (aiTurn || state.phase !== "roll") return
     play(sfx.roll)
-    setState((s) => ({ ...s, roll, phase: "action1" }))
+    setState({ ...state, roll: rollDice(), phase: "action1" })
   }
 
   function handlePlace(color: ColorKey, index: number) {
-    if (!state.roll || state.phase === "roll" || state.phase === "ended") return
-    const num = numberAt(state, color, index)
-    const next = applyPlacement(state, state.active, color, index, num)
+    if (aiTurn) return
+    const next = applyPlacement(state, state.active, color, index)
     if (!next) return
     play(sfx.mark)
-
-    if (next.phase === "ended") {
-      setState(next)
-      return
-    }
-
-    if (state.phase === "action1") {
-      const kind = placementKindAt(state, state.active, color, index, num)!
-      setState({ ...next, action1: { color, index, kind }, turnPlaced: true, phase: "action2" })
-      return
-    }
-
-    setState(finishTurn({ ...next, turnPlaced: true }, true))
+    setState(next)
   }
 
-  function handleSkipAction1() {
-    setState((s) => ({ ...s, phase: "action2" }))
-  }
-
-  function handleEndTurn() {
-    setState((s) => {
-      if (!s.turnPlaced) play(sfx.penalty)
-      return finishTurn(s, s.turnPlaced)
-    })
+  function handleSkipAction() {
+    if (aiTurn) return
+    const next = skipDuelAction(state)
+    if (next.totalMisthrows > state.totalMisthrows) play(sfx.penalty)
+    setState(next)
   }
 
   function newGame() {
-    setState((s) =>
-      createDuelState(s.p1.name || "Player 1", s.p2.name || "Player 2"),
-    )
+    setState((s) => createDuelState(s.p1.name || (versusAi ? "You" : "Player 1"), versusAi ? "AI" : s.p2.name || "Player 2"))
     setDismissed(false)
     setSettingsOpen(false)
     wasOver.current = false
@@ -138,28 +142,32 @@ export function QwixxDuelGame() {
     )
   }
 
-  const gameOver = state.phase === "ended"
-
   return (
     <main className="min-h-[100dvh] bg-background text-foreground">
       <div className="mx-auto max-w-4xl px-3 py-5 sm:px-5 sm:py-8">
         <header className="mb-4 flex items-end justify-between gap-2">
           <div>
-            <h1 className="text-2xl font-black sm:text-4xl">Qwixx Duel</h1>
-            <p className="text-xs text-muted-foreground sm:text-sm">Two players · one phone</p>
+            <h1 className="text-2xl font-black sm:text-4xl">{versusAi ? "Qwixx Duel vs AI" : "Qwixx Duel"}</h1>
+            <p className="text-xs text-muted-foreground sm:text-sm">{versusAi ? "Play against the computer" : "Two players · one phone"}</p>
           </div>
           <VersionNav active="duel" />
         </header>
+
+        <Link
+          href={versusAi ? "/duel" : "/duel/ai"}
+          className="mb-4 inline-block rounded-lg border border-border bg-card px-3 py-2 text-sm font-bold"
+        >
+          {versusAi ? "Play locally" : "Play vs AI"}
+        </Link>
 
         <PlayerStatusBar state={state} />
 
         {!gameOver && (
           <DuelTurnPanel
             state={state}
+            aiTurn={aiTurn}
             onRoll={handleRoll}
-            onRollStart={() => play(sfx.roll)}
-            onSkipAction1={handleSkipAction1}
-            onEndTurn={handleEndTurn}
+            onSkipAction={handleSkipAction}
           />
         )}
 
@@ -168,7 +176,7 @@ export function QwixxDuelGame() {
             <DuelBoard
               state={state}
               onPlace={handlePlace}
-              disabled={gameOver || state.phase === "roll"}
+              disabled={aiTurn}
             />
           </div>
         </div>
@@ -193,7 +201,7 @@ export function QwixxDuelGame() {
         theme={theme}
         onClose={() => setSettingsOpen(false)}
         onP1NameChange={(name) => setState((s) => ({ ...s, p1: { ...s.p1, name } }))}
-        onP2NameChange={(name) => setState((s) => ({ ...s, p2: { ...s.p2, name } }))}
+        onP2NameChange={versusAi ? undefined : (name) => setState((s) => ({ ...s, p2: { ...s.p2, name } }))}
         onThemeToggle={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
         onReset={newGame}
       />
