@@ -10,6 +10,8 @@ import {
   applyMark,
   createClassicVsAi,
   endColorHuman,
+  getColorMoves,
+  getWhiteSumMoves,
   isColorRemoved,
   isValidMove,
   rollDice,
@@ -27,6 +29,7 @@ import {
 import { sfx } from "@/lib/sound"
 import { ScoreRow } from "../score-row"
 import { VersionNav } from "../version-nav"
+import { ChainBoard } from "../chains/chain-board"
 import { ClassicAiTurnPanel } from "./classic-ai-turn-panel"
 import { ClassicAiEndModal } from "./classic-ai-end-modal"
 import { ClassicAiSettingsDialog } from "./classic-ai-settings-dialog"
@@ -36,10 +39,11 @@ const STATE_KEY = "qwixx-classic-ai-v1"
 const THEME_KEY = "qwixx-theme"
 const MUTE_KEY = "qwixx-muted"
 
-export function QwixxClassicAiGame({ doubleVariant }: { doubleVariant?: DoubleVariant }) {
-  const stateKey = doubleVariant ? `qwixx-double-ai-${doubleVariant}-v1` : STATE_KEY
+export function QwixxClassicAiGame({ doubleVariant, chains = false }: { doubleVariant?: DoubleVariant; chains?: boolean }) {
+  const variant = chains ? "chains" : doubleVariant
+  const stateKey = chains ? "qwixx-chains-ai-v1" : doubleVariant ? `qwixx-double-ai-${doubleVariant}-v1` : STATE_KEY
   const [hydrated, setHydrated] = useState(false)
-  const [state, setState] = useState<ClassicGameState>(() => createClassicVsAi("You", "AI", doubleVariant))
+  const [state, setState] = useState<ClassicGameState>(() => createClassicVsAi("You", "AI", variant))
   const [theme, setTheme] = useState<"light" | "dark">("light")
   const [muted, setMuted] = useState(false)
   const [difficulty, setDifficulty] = useState<AiDifficulty>("normal")
@@ -62,6 +66,7 @@ export function QwixxClassicAiGame({ doubleVariant }: { doubleVariant?: DoubleVa
   difficultyRef.current = difficulty
 
   function pushLog(phase: "white" | "color", decision: AiLogEntry["decision"]) {
+    if (chains) return
     logId.current += 1
     const entry: AiLogEntry = {
       id: logId.current,
@@ -78,7 +83,7 @@ export function QwixxClassicAiGame({ doubleVariant }: { doubleVariant?: DoubleVa
       const raw = localStorage.getItem(stateKey)
       if (raw) {
         const saved = JSON.parse(raw) as ClassicGameState & { difficulty?: AiDifficulty }
-        if (saved?.human?.rows && (saved.doubleVariant ?? undefined) === doubleVariant) {
+        if (saved?.human?.rows && saved.ai?.rows && (saved.doubleVariant ?? undefined) === doubleVariant && !!saved.chains === chains) {
           setState({
             ...saved,
             human: doubleVariant ? withDoubleMarks(saved.human) : saved.human,
@@ -100,7 +105,7 @@ export function QwixxClassicAiGame({ doubleVariant }: { doubleVariant?: DoubleVa
     else if (window.matchMedia?.("(prefers-color-scheme: dark)").matches) setTheme("dark")
     setMuted(localStorage.getItem(MUTE_KEY) === "1")
     setHydrated(true)
-  }, [doubleVariant, stateKey])
+  }, [chains, doubleVariant, stateKey])
 
   useEffect(() => {
     if (!hydrated) return
@@ -188,6 +193,7 @@ export function QwixxClassicAiGame({ doubleVariant }: { doubleVariant?: DoubleVa
   }, [state.phase, state.active, play])
 
   function handleHumanRoll(values: number[]) {
+    if (state.active !== "human" || state.phase !== "roll") return
     play(sfx.roll)
     setState((s) => rollDice(s, values))
   }
@@ -252,7 +258,7 @@ export function QwixxClassicAiGame({ doubleVariant }: { doubleVariant?: DoubleVa
   }
 
   function newGame() {
-    setState(createClassicVsAi(state.human.name, state.ai.name, doubleVariant))
+    setState(createClassicVsAi(state.human.name, state.ai.name, variant))
     setDismissed(false)
     setSettingsOpen(false)
     setAiLog([])
@@ -279,15 +285,24 @@ export function QwixxClassicAiGame({ doubleVariant }: { doubleVariant?: DoubleVa
       <div className="mx-auto max-w-6xl px-3 py-5 sm:px-5 sm:py-8">
         <header className="mb-4 flex items-end justify-between gap-2">
           <div>
-            <h1 className="text-2xl font-black sm:text-4xl">{doubleVariant ? "Double vs AI" : "Classic vs AI"}</h1>
+            <h1 className="text-2xl font-black sm:text-4xl">{chains ? "Chains vs AI" : doubleVariant ? "Double vs AI" : "Classic vs AI"}</h1>
             <p className="text-xs text-muted-foreground sm:text-sm">
               {gameOver
                 ? "Game finished"
                 : `${state.active === "human" ? "Your" : "AI's"} turn · You ${totalScore(state.human)} · AI ${totalScore(state.ai)}`}
             </p>
           </div>
-          <VersionNav active={doubleVariant ? "double" : "classic-ai"} />
+          <VersionNav active={chains ? "chains" : doubleVariant ? "double" : "classic-ai"} />
         </header>
+
+        {chains && (
+          <Link
+            href="/chains"
+            className="mb-4 inline-block rounded-lg border border-border bg-card px-3 py-2 text-sm font-bold text-muted-foreground hover:text-foreground"
+          >
+            Score sheet
+          </Link>
+        )}
 
         {doubleVariant && (
           <nav aria-label="Double vs AI" className="mb-4 flex flex-wrap gap-2">
@@ -316,7 +331,7 @@ export function QwixxClassicAiGame({ doubleVariant }: { doubleVariant?: DoubleVa
           </nav>
         )}
 
-        <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_300px] lg:items-start lg:gap-4">
+        <div className={chains ? undefined : "lg:grid lg:grid-cols-[minmax(0,1fr)_300px] lg:items-start lg:gap-4"}>
           <div>
             <PlayerBar state={state} />
 
@@ -334,14 +349,16 @@ export function QwixxClassicAiGame({ doubleVariant }: { doubleVariant?: DoubleVa
             <section className="mb-6">
               <div className="mb-2 flex items-center justify-between gap-2">
                 <h2 className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Your sheet</h2>
-                <button
-                  type="button"
-                  disabled={!humanCanMark}
-                  onClick={handleHint}
-                  className="rounded-full border border-border px-3 py-1 text-xs font-bold disabled:opacity-40 lg:hidden"
-                >
-                  Podpowiedz co zrobi AI
-                </button>
+                {!chains && (
+                  <button
+                    type="button"
+                    disabled={!humanCanMark}
+                    onClick={handleHint}
+                    className="rounded-full border border-border px-3 py-1 text-xs font-bold disabled:opacity-40 lg:hidden"
+                  >
+                    Podpowiedz co zrobi AI
+                  </button>
+                )}
               </div>
               <Board
                 player={state.human}
@@ -370,14 +387,16 @@ export function QwixxClassicAiGame({ doubleVariant }: { doubleVariant?: DoubleVa
             </div>
           </div>
 
-          <div className="mt-6 lg:sticky lg:top-4 lg:mt-0 lg:h-[calc(100dvh-2rem)]">
-            <ClassicAiDebugPanel
-              log={aiLog}
-              hint={hint}
-              onHint={handleHint}
-              hintEnabled={humanCanMark}
-            />
-          </div>
+          {!chains && (
+            <div className="mt-6 lg:sticky lg:top-4 lg:mt-0 lg:h-[calc(100dvh-2rem)]">
+              <ClassicAiDebugPanel
+                log={aiLog}
+                hint={hint}
+                onHint={handleHint}
+                hintEnabled={humanCanMark}
+              />
+            </div>
+          )}
         </div>
       </div>
 
@@ -392,6 +411,7 @@ export function QwixxClassicAiGame({ doubleVariant }: { doubleVariant?: DoubleVa
         onThemeToggle={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
         onReset={newGame}
         doubleVariant={doubleVariant}
+        chains={chains}
       />
 
       <ClassicAiEndModal
@@ -448,6 +468,17 @@ function Board({
   onMark: (color: ColorKey, index: number, repeat?: boolean) => void
   doubleVariant?: DoubleVariant
 }) {
+  if (state.chains) {
+    const moves = disabled ? undefined : state.phase === "whiteHuman" ? getWhiteSumMoves(state, "human") : getColorMoves(state, "human")
+    return (
+      <div className="-mx-3 overflow-x-auto px-3 sm:mx-0 sm:px-0">
+        <div className="min-w-[560px] sm:min-w-0">
+          <ChainBoard rows={player.rows} disabled={disabled} onMark={onMark} moves={moves} />
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="-mx-3 overflow-x-auto px-3 sm:mx-0 sm:px-0">
       <div className="min-w-[560px] space-y-2 sm:min-w-0 sm:space-y-2.5">

@@ -17,6 +17,7 @@ interface ClassicAiSettingsDialogProps {
   onThemeToggle: () => void
   onReset: () => void
   doubleVariant?: DoubleVariant
+  chains?: boolean
 }
 
 const RULES = [
@@ -24,8 +25,6 @@ const RULES = [
   "The active player may also combine one white die with one color die in that color's row.",
   "If the active player marks nothing on their turn, they take a −5 penalty.",
   "Numbers must be crossed left to right.",
-  "The game ends when any player locks two rows or reaches four penalties.",
-  "Highest total score wins.",
 ]
 
 export function ClassicAiSettingsDialog({
@@ -39,6 +38,7 @@ export function ClassicAiSettingsDialog({
   onThemeToggle,
   onReset,
   doubleVariant,
+  chains,
 }: ClassicAiSettingsDialogProps) {
   const rules = [
     ...RULES,
@@ -49,6 +49,12 @@ export function ClassicAiSettingsDialog({
       ? ["When the most recently crossed number in a row comes up again, you may add a second cross in the box below it."]
       : []),
     ...(doubleVariant === "b" ? ["Crossing a split number box adds two crosses at once."] : []),
+    ...(chains ? ["Crossing a chain box also crosses its linked partner, even past a skip or in a locked row."] : []),
+    "Locking a row removes its color die for both players.",
+    chains
+      ? "The game ends when two colors are locked across both sheets or either player reaches four penalties."
+      : "The game ends when any player locks two rows or reaches four penalties.",
+    "Highest total score wins.",
   ]
   const scoring = doubleVariant
     ? Array.from({ length: MAX_DOUBLE_SCORING_MARKS }, (_, i) => ({ marks: i + 1, points: pointsForMarks(i + 1) }))

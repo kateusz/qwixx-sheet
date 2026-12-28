@@ -1,4 +1,5 @@
 import {
+  LOCKS_TO_END,
   ROWS,
   canMarkCell,
   createPlayer,
@@ -8,6 +9,7 @@ import {
   type ColorKey,
   type PlayerState,
 } from "./qwixx"
+import { applyCellToggle } from "./qwixx-chains"
 import {
   applyDoubleCellToggle,
   canRepeatDoubleCell,
@@ -46,6 +48,7 @@ export interface ClassicGameState {
   aiWhiteUsed: boolean
   endReason?: "human" | "ai" | "both"
   doubleVariant?: DoubleVariant
+  chains?: boolean
 }
 
 export function rowNumbers(color: ColorKey): number[] {
@@ -70,11 +73,13 @@ function sheetPlayer(name: string, double: boolean): PlayerState {
   return player
 }
 
-export function createClassicVsAi(humanName = "You", aiName = "AI", doubleVariant?: DoubleVariant): ClassicGameState {
+export function createClassicVsAi(humanName = "You", aiName = "AI", variant?: DoubleVariant | "chains"): ClassicGameState {
+  const doubleVariant = variant === "chains" ? undefined : variant
   return {
     human: sheetPlayer(humanName, !!doubleVariant),
     ai: sheetPlayer(aiName, !!doubleVariant),
     doubleVariant,
+    ...(variant === "chains" ? { chains: true } : {}),
     active: "human",
     phase: "roll",
     roll: null,
@@ -108,6 +113,9 @@ function setPlayer(state: ClassicGameState, id: ClassicPlayerId, player: PlayerS
 function checkEnd(state: ClassicGameState): ClassicGameState {
   const humanOver = isGameOver(state.human)
   const aiOver = isGameOver(state.ai)
+  if (state.chains && removedColors(state).length >= LOCKS_TO_END && !humanOver && !aiOver) {
+    return { ...state, phase: "ended", endReason: "both" }
+  }
   if (!humanOver && !aiOver) return state
   return {
     ...state,
@@ -229,6 +237,7 @@ export function unmarkCell(
   index: number,
   repeat = false,
 ): ClassicGameState | null {
+  if (state.chains) return null
   const p = playerRef(state, player)
   const row = p.rows[color]
   if (repeat ? !row.doubleMarks?.includes(index) : !row.marks.includes(index)) return null
@@ -284,10 +293,10 @@ export function applyMark(
     return null
   }
 
-  const nextPlayer = state.doubleVariant
-    ? applyDoubleCellToggle(p, state.doubleVariant, color, index, repeat)
-    : clonePlayer(p)
-  if (!state.doubleVariant) {
+  const nextPlayer = state.chains
+    ? applyCellToggle(p, color, index)
+    : state.doubleVariant ? applyDoubleCellToggle(p, state.doubleVariant, color, index, repeat) : clonePlayer(p)
+  if (!state.doubleVariant && !state.chains) {
     const locks = willLockRow(row, index, len)
     nextPlayer.rows[color] = {
       marks: [...row.marks, index],
