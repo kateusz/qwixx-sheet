@@ -56,7 +56,7 @@ export function explainAiMove(
   }
   if (difficulty === "hard") {
     const hard = fastLookaheadPick(state, player, kind, w, 3)
-    const same = hard?.color === decision.choice?.color && hard?.index === decision.choice?.index
+    const same = hard?.color === decision.choice?.color && hard?.index === decision.choice?.index && !!hard?.repeat === !!decision.choice?.repeat
     if (same) {
       return { ...decision, reasons: ["hard: zgodne z lookaheadem", ...decision.reasons] }
     }
@@ -88,7 +88,7 @@ export function runAiWhiteSum(
         : ["easy pominęło białe", ...decision.reasons],
     }
   }
-  if (picked) next = applyMark(next, "ai", picked.color, picked.index) ?? next
+  if (picked) next = applyMark(next, "ai", picked.color, picked.index, picked.repeat) ?? next
   return { state: afterWhiteAi(next), decision }
 }
 
@@ -108,7 +108,7 @@ export function runAiColor(
         : ["easy pominęło kolor / wzięło karę", ...decision.reasons],
     }
   }
-  if (picked) next = applyMark(next, "ai", picked.color, picked.index) ?? next
+  if (picked) next = applyMark(next, "ai", picked.color, picked.index, picked.repeat) ?? next
   return { state: afterColorAi(next), decision }
 }
 

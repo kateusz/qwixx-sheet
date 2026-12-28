@@ -1,9 +1,9 @@
 "use client"
 
-import { motion } from "framer-motion"
-import { Dices, SkipForward } from "lucide-react"
+import { SkipForward } from "lucide-react"
 import type { ClassicGameState } from "@/lib/qwixx-classic-multi"
 import { DiceFaces, type DiceRoll } from "../dice-roller"
+import { RollButton } from "../roll-display"
 
 interface ClassicAiTurnPanelProps {
   state: ClassicGameState
@@ -37,7 +37,12 @@ export function ClassicAiTurnPanel({
     return (
       <div className="mb-4 rounded-2xl border border-border bg-card p-4 text-center">
         <p className="mb-3 text-sm font-bold text-foreground">Your turn — roll the dice</p>
-        <RollButton onRoll={onRoll} onRollStart={onRollStart} />
+        <RollButton
+          onRoll={() => {
+            onRollStart()
+            onRoll(Array.from({ length: 6 }, () => Math.floor(Math.random() * 6) + 1))
+          }}
+        />
       </div>
     )
   }
@@ -109,23 +114,5 @@ function PhaseBlock({ title, hint, children }: { title: string; hint: string; ch
       <p className="text-xs text-muted-foreground">{hint}</p>
       <div className="mt-2">{children}</div>
     </div>
-  )
-}
-
-function RollButton({ onRoll, onRollStart }: { onRoll: (values: number[]) => void; onRollStart: () => void }) {
-  return (
-    <motion.button
-      type="button"
-      onClick={() => {
-        onRollStart()
-        const values = Array.from({ length: 6 }, () => Math.floor(Math.random() * 6) + 1)
-        onRoll(values)
-      }}
-      whileTap={{ scale: 0.95 }}
-      className="inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-3 text-sm font-bold text-primary-foreground shadow-sm"
-    >
-      <Dices className="h-5 w-5" />
-      Roll
-    </motion.button>
   )
 }

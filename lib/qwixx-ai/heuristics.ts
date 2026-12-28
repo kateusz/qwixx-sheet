@@ -1,4 +1,5 @@
-import { MAX_PENALTIES, MIN_MARKS_TO_LOCK, PENALTY_VALUE, pointsForMarks, type ColorKey } from "../qwixx"
+import { MAX_PENALTIES, MIN_MARKS_TO_LOCK, PENALTY_VALUE, rowMarkCount, rowScore, type ColorKey, type RowState } from "../qwixx"
+import { DOUBLE_MARKS_TO_LOCK } from "../qwixx-double"
 import { bustRisk, scoreMoveHardRules } from "./hardRules"
 import type { EvalResult, GameState, Move, RowKey } from "./gameState"
 import tuned from "./tuned-weights.json"
@@ -61,16 +62,21 @@ export function activeWeights(): HeuristicWeights {
 }
 
 export interface SheetLike {
-  rows: Record<RowKey, { marks: number[]; locked: boolean }>
+  rows: Record<RowKey, RowState>
   penalties: number
+}
+
+function lockNeed(row: RowState): number {
+  return row.doubleMarks ? DOUBLE_MARKS_TO_LOCK : MIN_MARKS_TO_LOCK
+}
+
+function crossesBeforeLock(row: RowState): number {
+  return rowMarkCount(row) - (row.locked ? 1 : 0)
 }
 
 function sheetPoints(sheet: SheetLike): number {
   let n = 0
-  for (const c of COLORS) {
-    const row = sheet.rows[c]
-    n += pointsForMarks(row.marks.length + (row.locked ? 1 : 0))
-  }
+  for (const c of COLORS) n += rowScore(sheet.rows[c])
   return n - sheet.penalties * PENALTY_VALUE
 }
 
@@ -101,30 +107,33 @@ export function evaluatePlayers(me: SheetLike, opp: SheetLike, w: HeuristicWeigh
 
   for (const c of COLORS) {
     const row = me.rows[c]
-    const count = row.marks.length
-    const high = count ? Math.max(...row.marks) : -1
+    const need = lockNeed(row)
+    const count = crossesBeforeLock(row)
+    const high = row.marks.length ? Math.max(...row.marks) : -1
     if (row.locked) {
       score += w.lockProgress
       continue
     }
     if (count > 0) {
       // Cells to the left of the rightmost cross can never be marked.
-      const holes = high + 1 - count
+      const holes = high + 1 - row.marks.length
       score -= w.edgePenalty * holes * holes
       const remaining = Math.max(0, ROW_LEN - 2 - high)
-      if (count + remaining < MIN_MARKS_TO_LOCK) score -= w.strandedPenalty
-      if (count === 4) score += w.almostLock
-      if (count >= MIN_MARKS_TO_LOCK) {
-        score += w.edgeRewardAfterFive * (count - 4)
+      if (count + remaining < need) score -= w.strandedPenalty
+      if (count === need - 1) score += w.almostLock
+      if (count >= need) {
+        score += w.edgeRewardAfterFive * (count - (need - 1))
         score += w.lockProgress / (1 + Math.max(0, ROW_LEN - 2 - high))
       }
     }
 
     const oppRow = opp.rows[c]
-    if (!oppRow.locked && oppRow.marks.length >= MIN_MARKS_TO_LOCK && count > 0) {
+    const oppNeed = lockNeed(oppRow)
+    const oppCount = crossesBeforeLock(oppRow)
+    if (!oppRow.locked && oppCount >= oppNeed && count > 0) {
       const oppHigh = Math.max(...oppRow.marks)
       const dist = Math.max(1, ROW_LEN - 2 - oppHigh)
-      const pressure = MIN_MARKS_TO_LOCK / dist
+      const pressure = oppNeed / dist
       score += w.investedRowUrgency * (1 + count * 0.25) * pressure
       score += w.blockOpponent * pressure
     }

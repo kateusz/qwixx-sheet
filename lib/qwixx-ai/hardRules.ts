@@ -1,6 +1,15 @@
-import { MIN_MARKS_TO_LOCK } from "../qwixx"
+import { MIN_MARKS_TO_LOCK, rowMarkCount, type RowState } from "../qwixx"
+import { DOUBLE_MARKS_TO_LOCK } from "../qwixx-double"
 import type { GameState, Move, RowKey } from "./gameState"
 import type { HeuristicWeights } from "./heuristics"
+
+function lockNeed(row: RowState): number {
+  return row.doubleMarks ? DOUBLE_MARKS_TO_LOCK : MIN_MARKS_TO_LOCK
+}
+
+function crosses(row: RowState): number {
+  return rowMarkCount(row) - (row.locked ? 1 : 0)
+}
 
 const COLORS: RowKey[] = ["red", "yellow", "green", "blue"]
 const ASCENDING: RowKey[] = ["red", "yellow"]
@@ -10,13 +19,14 @@ const ROW_LEN = 11
 export function focusRows(state: GameState): RowKey[] {
   return COLORS.filter((c) => {
     const row = state.self.rows[c]
-    const n = row.marks.length
-    return !row.locked && n >= MIN_MARKS_TO_LOCK && n <= 6
+    const n = crosses(row)
+    const need = lockNeed(row)
+    return !row.locked && n >= need && n <= need + 1
   })
 }
 
 /** Rough P(no color hit). O(rows), not 6^6 — safe to call from the evaluator. */
-export function bustRisk(sheet: { rows: Record<RowKey, { marks: number[]; locked: boolean }> }): number {
+export function bustRisk(sheet: { rows: Record<RowKey, RowState> }): number {
   let pMiss = 1
   let open = 0
   for (const c of COLORS) {
@@ -26,7 +36,7 @@ export function bustRisk(sheet: { rows: Record<RowKey, { marks: number[]; locked
     const high = row.marks.length ? Math.max(...row.marks) : -1
     let targets = 0
     for (let i = high + 1; i < ROW_LEN; i++) {
-      if (i === ROW_LEN - 1 && row.marks.length < MIN_MARKS_TO_LOCK) continue
+      if (i === ROW_LEN - 1 && crosses(row) < lockNeed(row)) continue
       targets++
     }
     const pHit = Math.min(0.92, targets * 0.11)
@@ -65,12 +75,13 @@ export function shapeMark(
   if (row.marks.length > 0 && gap === 0) adj += w.continuationBonus
   if (row.marks.length === 0 && index <= 1) adj += w.startRowBonus
   if (ASCENDING.includes(color) && FLEX_NUMBERS.has(number) && gap <= 1) adj += w.middleNumberBonus
-  if (index === ROW_LEN - 1 && row.marks.length >= MIN_MARKS_TO_LOCK) adj += w.lockNowBonus
+  if (index === ROW_LEN - 1 && crosses(row) >= lockNeed(row)) adj += w.lockNowBonus
 
   const focused = COLORS.filter((c) => {
     const r = self.rows[c]
-    const n = r.marks.length
-    return !r.locked && n >= MIN_MARKS_TO_LOCK && n <= 6
+    const n = crosses(r)
+    const need = lockNeed(r)
+    return !r.locked && n >= need && n <= need + 1
   })
   if (focused.length >= 2) {
     if (focused.includes(color)) adj += w.focusRowBonus

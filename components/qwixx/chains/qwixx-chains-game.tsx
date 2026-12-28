@@ -13,9 +13,8 @@ import {
 import { applyCellToggle } from "@/lib/qwixx-chains"
 import { sfx } from "@/lib/sound"
 import { BottomBar } from "../bottom-bar"
-import { DiceModal } from "../dice-modal"
 import { EndGameModal } from "../end-game-modal"
-import { LastRollBanner } from "../roll-display"
+import { rollDice, SheetRollPanel } from "../roll-display"
 import { VersionNav } from "../version-nav"
 import { ChainBoard } from "./chain-board"
 import { ChainsSettingsDialog } from "./chains-settings-dialog"
@@ -30,9 +29,8 @@ export function QwixxChainsGame() {
   const [player, setPlayer] = useState<PlayerState>(() => createPlayer("Player"))
   const [theme, setTheme] = useState<"light" | "dark">("light")
   const [muted, setMuted] = useState(false)
-  const [diceHistory, setDiceHistory] = useState<DiceRoll[]>([])
+  const [roll, setRoll] = useState<DiceRoll | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [diceOpen, setDiceOpen] = useState(false)
   const [dismissed, setDismissed] = useState(false)
   const [resetKey, setResetKey] = useState(0)
 
@@ -130,7 +128,7 @@ export function QwixxChainsGame() {
 
   function newGame() {
     setPlayer((p) => ({ ...createPlayer(p.name || "Player"), id: p.id }))
-    setDiceHistory([])
+    setRoll(null)
     setDismissed(false)
     setSettingsOpen(false)
     setResetKey((k) => k + 1)
@@ -160,7 +158,14 @@ export function QwixxChainsGame() {
           <VersionNav active="chains" />
         </header>
 
-        {diceHistory[0] && <LastRollBanner roll={diceHistory[0]} />}
+        <SheetRollPanel
+          roll={roll}
+          disabled={gameOver}
+          onRoll={() => {
+            play(sfx.roll)
+            setRoll(rollDice())
+          }}
+        />
 
         <div className="-mx-3 overflow-x-auto px-3 sm:mx-0 sm:px-0">
           <AnimatePresence mode="wait">
@@ -184,7 +189,6 @@ export function QwixxChainsGame() {
           onOpenSettings={() => setSettingsOpen(true)}
           onReset={newGame}
           onToggleMute={() => setMuted((m) => !m)}
-          onOpenDice={() => setDiceOpen(true)}
           onSetPenalties={setPenalties}
         />
 
@@ -201,15 +205,6 @@ export function QwixxChainsGame() {
         onNameChange={setName}
         onThemeToggle={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
         onReset={newGame}
-      />
-
-      <DiceModal
-        open={diceOpen}
-        muted={muted}
-        history={diceHistory}
-        onClose={() => setDiceOpen(false)}
-        onRoll={(roll) => setDiceHistory((prev) => [roll, ...prev].slice(0, 6))}
-        onRollStart={() => play(sfx.roll)}
       />
 
       <EndGameModal

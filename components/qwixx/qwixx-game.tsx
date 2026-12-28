@@ -20,9 +20,8 @@ import { cn } from "@/lib/utils"
 import { ScoreRow } from "./score-row"
 import { BottomBar } from "./bottom-bar"
 import { SettingsDialog } from "./settings-dialog"
-import { DiceModal } from "./dice-modal"
 import { EndGameModal } from "./end-game-modal"
-import { LastRollBanner } from "./roll-display"
+import { rollDice, SheetRollPanel } from "./roll-display"
 import { VersionNav } from "./version-nav"
 import type { DiceRoll } from "./dice-roller"
 
@@ -36,9 +35,8 @@ export function QwixxGame({ doubleVariant }: { doubleVariant?: DoubleVariant }) 
   const [player, setPlayer] = useState<PlayerState>(() => createPlayer("Player"))
   const [theme, setTheme] = useState<"light" | "dark">("light")
   const [muted, setMuted] = useState(false)
-  const [diceHistory, setDiceHistory] = useState<DiceRoll[]>([])
+  const [roll, setRoll] = useState<DiceRoll | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [diceOpen, setDiceOpen] = useState(false)
   const [dismissed, setDismissed] = useState(false)
   const [resetKey, setResetKey] = useState(0)
 
@@ -173,7 +171,7 @@ export function QwixxGame({ doubleVariant }: { doubleVariant?: DoubleVariant }) 
 
   function newGame() {
     setPlayer((p) => ({ ...createPlayer(p.name || "Player"), id: p.id }))
-    setDiceHistory([])
+    setRoll(null)
     setDismissed(false)
     setSettingsOpen(false)
     setResetKey((k) => k + 1)
@@ -206,14 +204,18 @@ export function QwixxGame({ doubleVariant }: { doubleVariant?: DoubleVariant }) 
 
         {doubleVariant && (
           <nav aria-label="Double score sheet" className="mb-4 flex flex-wrap gap-2">
-            {([{ id: "a", href: "/double", label: "A · Repeats" }, { id: "b", href: "/double/b", label: "B · Multipliers" }] as const).map(({ id, href, label }) => (
+            {([
+              { id: "a", href: "/double", label: "A · Repeats" },
+              { id: "b", href: "/double/b", label: "B · Multipliers" },
+              { id: "ai", href: doubleVariant === "b" ? "/double/b/ai" : "/double/ai", label: "vs AI" },
+            ] as const).map(({ id, href, label }) => (
               <Link
                 key={id}
                 href={href}
-                aria-current={doubleVariant === id ? "page" : undefined}
+                aria-current={id !== "ai" && doubleVariant === id ? "page" : undefined}
                 className={cn(
                   "rounded-lg border border-border px-3 py-2 text-sm font-bold",
-                  doubleVariant === id ? "bg-primary text-primary-foreground" : "bg-card text-muted-foreground hover:text-foreground",
+                  id !== "ai" && doubleVariant === id ? "bg-primary text-primary-foreground" : "bg-card text-muted-foreground hover:text-foreground",
                 )}
               >
                 {label}
@@ -222,7 +224,14 @@ export function QwixxGame({ doubleVariant }: { doubleVariant?: DoubleVariant }) 
           </nav>
         )}
 
-        {diceHistory[0] && <LastRollBanner roll={diceHistory[0]} />}
+        <SheetRollPanel
+          roll={roll}
+          disabled={gameOver}
+          onRoll={() => {
+            play(sfx.roll)
+            setRoll(rollDice())
+          }}
+        />
 
         {/* Board (horizontally scrollable on small screens to keep touch targets usable) */}
         <div className="-mx-3 overflow-x-auto px-3 sm:mx-0 sm:px-0">
@@ -257,7 +266,6 @@ export function QwixxGame({ doubleVariant }: { doubleVariant?: DoubleVariant }) 
           onOpenSettings={() => setSettingsOpen(true)}
           onReset={newGame}
           onToggleMute={() => setMuted((m) => !m)}
-          onOpenDice={() => setDiceOpen(true)}
           onSetPenalties={setPenalties}
         />
 
@@ -277,15 +285,6 @@ export function QwixxGame({ doubleVariant }: { doubleVariant?: DoubleVariant }) 
         onThemeToggle={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
         onReset={newGame}
         doubleVariant={doubleVariant}
-      />
-
-      <DiceModal
-        open={diceOpen}
-        muted={muted}
-        history={diceHistory}
-        onClose={() => setDiceOpen(false)}
-        onRoll={(roll) => setDiceHistory((prev) => [roll, ...prev].slice(0, 6))}
-        onRollStart={() => play(sfx.roll)}
       />
 
       <EndGameModal

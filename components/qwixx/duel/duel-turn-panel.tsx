@@ -1,10 +1,10 @@
 "use client"
 
-import { motion } from "framer-motion"
-import { Dices, SkipForward } from "lucide-react"
+import { SkipForward } from "lucide-react"
 import { rowNumbers, type DuelRoll, type DuelState } from "@/lib/qwixx-duel"
 import type { ColorKey } from "@/lib/qwixx"
-import { RollChip } from "../roll-display"
+import { DiceFaces } from "../dice-roller"
+import { RollButton } from "../roll-display"
 
 interface DuelTurnPanelProps {
   state: DuelState
@@ -24,7 +24,13 @@ export function DuelTurnPanel({ state, onRoll, onRollStart, onSkipAction1, onEnd
     return (
       <div className="mb-4 rounded-2xl border border-border bg-card p-4 text-center">
         <p className="mb-3 text-sm font-bold text-foreground">{player.name}, roll the dice</p>
-        <RollButton onRoll={onRoll} onRollStart={onRollStart} />
+        <RollButton
+          onRoll={() => {
+            onRollStart()
+            const values = Array.from({ length: 6 }, () => Math.floor(Math.random() * 6) + 1)
+            onRoll({ values, whiteSum: values[0] + values[1], ts: Date.now() })
+          }}
+        />
       </div>
     )
   }
@@ -36,8 +42,8 @@ export function DuelTurnPanel({ state, onRoll, onRollStart, onSkipAction1, onEnd
   return (
     <div className="mb-4 space-y-3 rounded-2xl border border-border bg-card p-4">
       <div>
-        <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Dice</p>
-        <RollChip roll={roll} size="md" />
+        <p className="mb-2 text-xs font-bold uppercase tracking-wide text-muted-foreground">Dice</p>
+        <DiceFaces values={roll.values} size="sm" />
       </div>
 
       {phase === "action1" && (
@@ -78,24 +84,6 @@ function ActionBlock({ title, hint, children }: { title: string; hint: string; c
       <p className="text-xs text-muted-foreground">{hint}</p>
       <div className="mt-2">{children}</div>
     </div>
-  )
-}
-
-function RollButton({ onRoll, onRollStart }: { onRoll: (roll: DuelRoll) => void; onRollStart: () => void }) {
-  return (
-    <motion.button
-      type="button"
-      onClick={() => {
-        onRollStart()
-        const values = Array.from({ length: 6 }, () => Math.floor(Math.random() * 6) + 1)
-        onRoll({ values, whiteSum: values[0] + values[1], ts: Date.now() })
-      }}
-      whileTap={{ scale: 0.95 }}
-      className="inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-3 text-sm font-bold text-primary-foreground shadow-sm"
-    >
-      <Dices className="h-5 w-5" />
-      Roll
-    </motion.button>
   )
 }
 

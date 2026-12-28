@@ -1,7 +1,7 @@
 "use client"
 
 import { motion } from "framer-motion"
-import { Dices, RotateCcw, Settings, Volume2, VolumeX } from "lucide-react"
+import { RotateCcw, Settings, Volume2, VolumeX } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { PENALTY_VALUE, ROWS, rowScore, totalMarks, totalScore, type PlayerState } from "@/lib/qwixx"
 import { CountUp } from "./count-up"
@@ -12,7 +12,6 @@ interface BottomBarProps {
   onOpenSettings: () => void
   onReset: () => void
   onToggleMute: () => void
-  onOpenDice: () => void
   onSetPenalties: (count: number) => void
   disabled: boolean
 }
@@ -55,7 +54,6 @@ export function BottomBar({
   onOpenSettings,
   onReset,
   onToggleMute,
-  onOpenDice,
   onSetPenalties,
   disabled,
 }: BottomBarProps) {
@@ -83,9 +81,6 @@ export function BottomBar({
         </ActionButton>
         <ActionButton label={muted ? "Unmute sounds" : "Mute sounds"} variant="solid" onClick={onToggleMute}>
           {muted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
-        </ActionButton>
-        <ActionButton label="Roll the dice" variant="solid" onClick={onOpenDice}>
-          <Dices className="h-5 w-5" />
         </ActionButton>
       </div>
 
