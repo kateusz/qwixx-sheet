@@ -1,4 +1,5 @@
 import { canMarkCell, rowMarkCount, type PlayerState } from "../qwixx"
+import { applyCellToggle } from "../qwixx-chains"
 import { applyDoubleCellToggle, DOUBLE_MARKS_TO_LOCK } from "../qwixx-double"
 import {
   afterColorAi,
@@ -27,7 +28,9 @@ export function makeRng(seed: number): () => number {
   }
 }
 
-function applyLocal(p: PlayerState, move: ClassicMove, variant?: "a" | "b"): PlayerState | null {
+function applyLocal(p: PlayerState, move: ClassicMove, state: ClassicGameState): PlayerState | null {
+  const variant = state.doubleVariant
+  if (state.chains) return applyCellToggle(p, move.color, move.index)
   if (variant) {
     const next = applyDoubleCellToggle(p, variant, move.color, move.index, !!move.repeat)
     return next === p ? null : next
@@ -108,7 +111,7 @@ function scoreOptions(
   }
 
   const scored: ScoredMove[] = moves.map((m) => {
-    const next = applyLocal(me, m, state.doubleVariant)
+    const next = applyLocal(me, m, state)
     if (!next) return { move: m, score: -Infinity, reasons: ["niedozwolone"] }
     const shape = shapeMark(me, m.color, m.index, m.number, weights)
     const delta = evaluatePlayers(next, opp, weights) - base

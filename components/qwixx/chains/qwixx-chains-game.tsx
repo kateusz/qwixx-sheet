@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import Link from "next/link"
 import { AnimatePresence, motion } from "framer-motion"
 import {
   createPlayer,
@@ -157,6 +158,13 @@ export function QwixxChainsGame() {
           </div>
           <VersionNav active="chains" />
         </header>
+
+        <Link
+          href="/chains/ai"
+          className="mb-4 inline-block rounded-lg border border-border bg-card px-3 py-2 text-sm font-bold text-muted-foreground hover:text-foreground"
+        >
+          Play vs AI
+        </Link>
 
         <SheetRollPanel
           roll={roll}

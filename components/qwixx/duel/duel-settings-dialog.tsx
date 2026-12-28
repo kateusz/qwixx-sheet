@@ -12,13 +12,13 @@ interface DuelSettingsDialogProps {
   theme: "light" | "dark"
   onClose: () => void
   onP1NameChange: (name: string) => void
-  onP2NameChange: (name: string) => void
+  onP2NameChange?: (name: string) => void
   onThemeToggle: () => void
   onReset: () => void
 }
 
 const RULES = [
-  "Two players share one device. Each has 22 tokens (black vs grey).",
+  "Each player has 22 tokens (black vs grey).",
   "On your turn, roll all six dice. Only the active player may act — the opponent does nothing.",
   "Action 1: Use the sum of both white dice. Place one token in any row (optional).",
   "Action 2: Combine one white die + one color die. Place in that color's row (optional). If both actions place tokens, they must be different squares.",
@@ -84,12 +84,13 @@ export function DuelSettingsDialog({
                 </div>
                 <div>
                   <label htmlFor="duel-p2" className="mb-1 block text-xs font-bold">
-                    Player 2 (grey)
+                    {onP2NameChange ? "Player 2 (grey)" : "Computer (grey)"}
                   </label>
                   <input
                     id="duel-p2"
                     value={p2Name}
-                    onChange={(e) => onP2NameChange(e.target.value)}
+                    onChange={(e) => onP2NameChange?.(e.target.value)}
+                    readOnly={!onP2NameChange}
                     maxLength={16}
                     className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
                   />

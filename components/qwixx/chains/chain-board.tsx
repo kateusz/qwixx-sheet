@@ -4,7 +4,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react"
 import { AnimatePresence, motion } from "framer-motion"
 import { Lock } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { CHAIN_PAIRS, chainIndicesForRow } from "@/lib/qwixx-chains"
+import { CHAIN_PAIRS, chainIndicesForRow, type ChainCell } from "@/lib/qwixx-chains"
 import { ROWS, cellStatus, rowMarkCount, rowScore, type ColorKey, type RowConfig, type RowState } from "@/lib/qwixx"
 
 interface ChainScoreRowProps {
@@ -12,10 +12,11 @@ interface ChainScoreRowProps {
   row: RowState
   disabled: boolean
   onMark: (index: number) => void
+  moves?: readonly ChainCell[]
   cellRef?: (index: number, el: HTMLButtonElement | null) => void
 }
 
-export function ChainScoreRow({ config, row, disabled, onMark, cellRef }: ChainScoreRowProps) {
+export function ChainScoreRow({ config, row, disabled, onMark, moves, cellRef }: ChainScoreRowProps) {
   const marks = rowMarkCount(row)
   const chainIndices = chainIndicesForRow(config.key)
 
@@ -37,9 +38,10 @@ export function ChainScoreRow({ config, row, disabled, onMark, cellRef }: ChainS
         {config.numbers.map((num, index) => {
           const status = cellStatus(row, index, config.numbers.length)
           const isMarked = status === "marked"
-          const isAvailable = status === "available" && !disabled
           const isChain = chainIndices.includes(index)
-          const canToggle = !disabled && (isAvailable || isMarked)
+          const canToggle = !disabled && (moves
+            ? moves.some((move) => move.color === config.key && move.index === index)
+            : status === "available" || isMarked)
           const isSkipped = status === "skipped"
 
           return (
@@ -49,12 +51,12 @@ export function ChainScoreRow({ config, row, disabled, onMark, cellRef }: ChainS
               type="button"
               disabled={!canToggle}
               onClick={() => canToggle && onMark(index)}
-              aria-label={`${config.label} ${num}${isChain ? ", chain box" : ""}${isMarked ? ", crossed out, tap to remove" : ""}`}
+              aria-label={`${config.label} ${num}${isChain ? ", chain box" : ""}${isMarked ? ", crossed out" : ""}`}
               aria-pressed={isMarked}
               animate={
                 isSkipped
                   ? { opacity: 0.35, rotate: [0, -5, 5, -3, 0] }
-                  : { opacity: status === "locked-out" ? 0.45 : 1, rotate: 0 }
+                  : { opacity: status === "locked-out" || (moves && !isMarked && !canToggle) ? 0.45 : 1, rotate: 0 }
               }
               transition={{ duration: 0.35 }}
               whileHover={canToggle ? { scale: 1.12 } : undefined}
@@ -161,10 +163,12 @@ export function ChainBoard({
   rows,
   disabled,
   onMark,
+  moves,
 }: {
   rows: Record<ColorKey, RowState>
   disabled: boolean
   onMark: (color: ColorKey, index: number) => void
+  moves?: readonly ChainCell[]
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const cellRefs = useRef(new Map<string, HTMLButtonElement>())
@@ -228,6 +232,7 @@ export function ChainBoard({
             config={config}
             row={rows[config.key]}
             disabled={disabled}
+            moves={moves}
             onMark={(index) => onMark(config.key, index)}
             cellRef={(index, el) => setCellRef(config.key, index, el)}
           />

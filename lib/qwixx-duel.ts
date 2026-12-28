@@ -193,37 +193,16 @@ export function placementKindAt(
   return "new"
 }
 
-export interface Action2Option {
-  color: ColorKey
-  whiteIndex: 0 | 1
-  sum: number
-  placements: DuelPlacement[]
-}
+export function getDuelTurnPlacements(state: DuelState): DuelPlacement[] {
+  const { active, action1, phase, roll } = state
+  if (!roll || duelPlayer(state, active).tokensLeft <= 0) return []
+  if (phase === "action1") return getValidPlacements(state, active, roll.whiteSum)
+  if (phase !== "action2") return []
 
-export function getAction2Options(state: DuelState, player: DuelPlayerId): Action2Option[] {
-  if (!state.roll) return []
-  const [w1, w2] = state.roll.values
-  const colorDice: [ColorKey, number][] = [
-    ["red", state.roll.values[2]],
-    ["yellow", state.roll.values[3]],
-    ["green", state.roll.values[4]],
-    ["blue", state.roll.values[5]],
-  ]
-  const options: Action2Option[] = []
-  for (const [color, dieVal] of colorDice) {
-    if (state.disabledDice.includes(color)) continue
-    for (const [wi, w] of [
-      [0, w1],
-      [1, w2],
-    ] as const) {
-      const sum = w + dieVal
-      const placements = getValidPlacements(state, player, sum, color, state.action1)
-      if (placements.length > 0) {
-        options.push({ color, whiteIndex: wi, sum, placements })
-      }
-    }
-  }
-  return options
+  const whites = [...new Set(roll.values.slice(0, 2))]
+  return ROWS.flatMap(({ key }, i) =>
+    whites.flatMap((white) => getValidPlacements(state, active, white + roll.values[i + 2], key, action1)),
+  )
 }
 
 function applyLockIfNeeded(state: DuelState, player: DuelPlayerId, color: ColorKey, index: number): DuelState {
@@ -271,13 +250,11 @@ export function applyPlacement(
   player: DuelPlayerId,
   color: ColorKey,
   index: number,
-  number: number,
 ): DuelState | null {
-  const kind = placementKindAt(state, player, color, index, number)
-  if (!kind) return null
-
-  const playerRef = duelPlayer(state, player)
-  if (playerRef.tokensLeft <= 0) return null
+  if (player !== state.active) return null
+  const placement = getDuelTurnPlacements(state).find((move) => move.color === color && move.index === index)
+  if (!placement) return null
+  const { kind } = placement
 
   let next: DuelState = { ...state, rows: cloneRows(state.rows) }
   const row = next.rows[color]
@@ -297,7 +274,7 @@ export function applyPlacement(
 
   const actorKey = player
   const actor = duelPlayer(next, player)
-  next = { ...next, [actorKey]: { ...actor, tokensLeft: actor.tokensLeft - 1 } }
+  next = { ...next, [actorKey]: { ...actor, tokensLeft: actor.tokensLeft - 1 }, turnPlaced: true }
 
   if (index === lastNumberIndex(color)) {
     next = applyLockIfNeeded(next, player, color, index)
@@ -308,7 +285,9 @@ export function applyPlacement(
     return { ...next, phase: "ended", endReason: endReason(next) }
   }
 
-  return next
+  return state.phase === "action1"
+    ? { ...next, action1: placement, phase: "action2" }
+    : finishTurn(next, true)
 }
 
 export function applyMisthrow(state: DuelState): DuelState {
@@ -340,6 +319,13 @@ export function finishTurn(state: DuelState, placedThisTurn: boolean): DuelState
   }
 }
 
+export function skipDuelAction(state: DuelState): DuelState {
+  if (!state.roll) return state
+  if (state.phase === "action1") return { ...state, phase: "action2" }
+  if (state.phase === "action2") return finishTurn(state, state.turnPlaced)
+  return state
+}
+
 export function rowTokenScore(row: DuelRowState, player: DuelPlayerId): number {
   const count = Math.min(countPlayerTokensInRow(row, player), MAX_SCORING_TOKENS_PER_ROW)
   return pointsForMarks(count)
@@ -362,6 +348,38 @@ export function duelWinner(state: DuelState): DuelPlayerId | "tie" | null {
   return "tie"
 }
 
+export function chooseDuelAiPlacement(state: DuelState): DuelPlacement | null {
+  if (state.active !== "p2" || !state.roll || (state.phase !== "action1" && state.phase !== "action2")) return null
+  return bestDuelAiMove(state).placement
+}
+
+// ponytail: compare the at-most-two actions available from this roll; no future rolls or opponent search.
+function bestDuelAiMove(state: DuelState): { placement: DuelPlacement | null; score: number } {
+  let best: { placement: DuelPlacement | null; score: number } = { placement: null, score: -Infinity }
+  for (const placement of [...getDuelTurnPlacements(state), null]) {
+    const next = placement ? applyPlacement(state, "p2", placement.color, placement.index)! : skipDuelAction(state)
+    const score = next.phase === "action2" ? bestDuelAiMove(next).score : duelAiScore(next)
+    if (score > best.score) best = { placement, score }
+  }
+  return best
+}
+
+function duelAiScore(state: DuelState): number {
+  let score = duelTotalScore(state, "p2") - duelTotalScore(state, "p1")
+  const winner = duelWinner(state)
+  // The outcome outweighs any legal score margin.
+  if (winner) return score + (winner === "p2" ? 1000 : winner === "p1" ? -1000 : 0)
+
+  for (const row of Object.values(state.rows)) {
+    if (row.locked) continue
+    // Keep room to advance, and prefer a protected foremost stack to an exposed singleton.
+    score -= (playerMaxIndex(row, "p2") + 1) * 0.25
+    const front = getForemost(row)
+    if (front?.cell.owner === "p2" && front.cell.stack > 1) score += 0.75
+  }
+  return score
+}
+
 // ponytail: minimal self-check
 if (typeof process !== "undefined" && process.argv[1]?.endsWith("qwixx-duel.ts")) {
   let s = createDuelState()
@@ -380,8 +398,9 @@ if (typeof process !== "undefined" && process.argv[1]?.endsWith("qwixx-duel.ts")
 
   // Last token on far-right ends without lock.
   s = createDuelState()
+  s = { ...s, phase: "action1", roll: { values: [6, 6, 1, 1, 1, 1], whiteSum: 12, ts: 0 } }
   s.p1.tokensLeft = 1
   for (let i = 0; i < 5; i++) s.rows.red.tokens[i] = { owner: "p1", stack: 1 }
-  const locked = applyPlacement(s, "p1", "red", 10, 12)
+  const locked = applyPlacement(s, "p1", "red", 10)
   console.assert(locked?.phase === "ended" && !locked.rows.red.locked, "last token on 12 skips lock")
 }

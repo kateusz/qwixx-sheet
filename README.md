@@ -24,10 +24,14 @@ Open [http://localhost:3000](http://localhost:3000) with your browser to see the
 
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 
+## Chains and Duel vs AI
+
+Select **Play vs AI** from Chains or Duel to play against the computer. These games are saved separately in your browser, so you can switch back to the Chains score sheet or local two-player Duel without losing progress.
+
 ## Qwinto
 
 Open `/qwinto` or select **Qwinto** in the game navigation. The game supports 2–4 players on one device and saves the current game in the browser.
-Run `pnpm test` to check the rules and scoring. The production build runs the same checks.
+Run `pnpm test` to check game rules, scoring, and AI moves. The production build runs the same checks.
 
 ## Learn More
 
